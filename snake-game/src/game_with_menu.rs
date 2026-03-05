@@ -127,7 +127,7 @@ impl GameWithMenu {
         let selected_color = (255, 255, 0);
         let unselected_color = (255, 255, 255);
 
-        let text_size: u8 = 50;
+        let text_size: u8 = 35;
         let text_gap: u8 = text_size + 15;
 
         match self.game_or_menu {
@@ -145,9 +145,9 @@ impl GameWithMenu {
                     frame.draw_text(
                         "Paused",
                         (255, 255, 255),
-                        frame.width() / 2,
-                        frame.height() / 2,
-                        25.,
+                        frame.width() as f32 / 2.,
+                        frame.height() as f32 / 2.,
+                        text_size.into(),
                     );
                 }
                 draw_snake_square(
@@ -160,21 +160,22 @@ impl GameWithMenu {
                 frame.draw_text(
                     &format!("Your score: {:?}", self.game.score()),
                     (255, 255, 255),
-                    500,
-                    700,
-                    25f32,
+                    -(frame.width() as f32 / 4.),
+                    -(frame.height() as f32 / 2.),
+                    text_size.into(),
                 );
 
                 if self.game.is_over() {
                     frame.draw_text(
                         &format!(
-                            "Game Over. Press space to start a new game. Your score: {:?}",
+                            "
+Game Over. \nPress space to\nstart a new game.\nYour score: {:?}",
                             self.game.score()
                         ),
                         (255, 0, 0),
-                        frame.width() / 2,
-                        frame.height() / 2,
-                        25f32,
+                        frame.width() as f32 / 2.,
+                        frame.height() as f32 / 2.,
+                        text_size.into(),
                     );
                 }
             }
@@ -191,9 +192,9 @@ impl GameWithMenu {
                     frame.draw_text(
                         currrent_selected_option,
                         color_rgb,
-                        frame.width() / 2,
-                        frame.height() / 2 + ((i as u8) * text_gap) as usize,
-                        text_size as f32,
+                        frame.width() as f32 / 2.,
+                        frame.height() as f32 / 2. + ((i as u8) * text_gap) as f32,
+                        text_size.into(),
                     );
                 }
             }

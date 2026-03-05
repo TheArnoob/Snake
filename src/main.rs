@@ -1,10 +1,13 @@
-use iced::keyboard::Key;
-use iced::widget::canvas::event::Status::{Captured, Ignored};
-use iced::widget::canvas::{Frame, Geometry, Text};
-use iced::{Color, Point, window};
-use iced::{Element, Fill, Font, Pixels, Rectangle, Renderer, Size, Subscription, Theme};
-use snake_game::game_with_menu::GameWithMenu;
-use snake_game::traits::DrawableOn;
+use iced::{
+    Color, Element, Fill, Font, Pixels, Point, Rectangle, Renderer, Size, Subscription, Theme,
+    keyboard::Key,
+    widget::canvas::{
+        Frame, Geometry, Text,
+        event::Status::{Captured, Ignored},
+    },
+    window,
+};
+use snake_game::{game_with_menu::GameWithMenu, traits::DrawableOn};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
 
@@ -60,14 +63,11 @@ impl SnakeGUI {
 struct IcedFrame<'a>(&'a mut Frame<Renderer>);
 
 impl DrawableOn for IcedFrame<'_> {
-    fn draw_text(&mut self, text: &str, color: (u8, u8, u8), x: usize, y: usize, size: f32) {
+    fn draw_text(&mut self, text: &str, color: (u8, u8, u8), x: f32, y: f32, size: f32) {
         let color = Color::from_rgb8(color.0, color.1, color.2);
         let text = Text {
             content: text.to_string(),
-            position: Point {
-                x: x as f32,
-                y: y as f32,
-            },
+            position: Point { x, y },
             color,
             size: Pixels(size),
             line_height: iced::widget::text::LineHeight::Absolute(Pixels(20.)),

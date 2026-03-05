@@ -1,5 +1,5 @@
 pub trait DrawableOn {
-    fn draw_text(&mut self, text: &str, color_rgb: (u8, u8, u8), x: usize, y: usize, size: f32);
+    fn draw_text(&mut self, text: &str, color_rgb: (u8, u8, u8), x: f32, y: f32, size: f32);
     fn height(&self) -> usize;
     fn width(&self) -> usize;
     fn fill_rectangle(

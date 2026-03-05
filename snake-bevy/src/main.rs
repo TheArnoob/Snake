@@ -254,9 +254,9 @@ struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j> {
 }
 
 impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
-    fn draw_text(&mut self, text: &str, color_rgb: (u8, u8, u8), x: usize, y: usize, size: f32) {
-        let text_x = x as f32 - (X_EXTENT / 2) as f32;
-        let text_y = -(y as f32) + (Y_EXTENT / 2) as f32;
+    fn draw_text(&mut self, text: &str, color_rgb: (u8, u8, u8), x: f32, y: f32, size: f32) {
+        let text_x = x - (X_EXTENT / 2) as f32;
+        let text_y = -y + (Y_EXTENT / 2) as f32;
 
         let text_z = 0f32;
         let text_color = TextColor(Color::linear_rgb(
