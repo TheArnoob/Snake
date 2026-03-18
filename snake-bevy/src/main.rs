@@ -9,6 +9,7 @@ use bevy::{
 };
 
 use snake_game::{game_with_menu::GameWithMenu, traits::DrawableOn};
+
 #[derive(Debug, bevy::prelude::Resource, Default)]
 struct GameWithMenuResource(GameWithMenu);
 
@@ -46,15 +47,19 @@ impl TouchPositions {
             SwipeDirection::Up => {
                 game_with_menu.0.up_pressed();
             }
+
             SwipeDirection::Down => {
                 game_with_menu.0.down_pressed();
             }
+
             SwipeDirection::Left => {
                 game_with_menu.0.left_pressed();
             }
+
             SwipeDirection::Right => {
                 game_with_menu.0.right_pressed();
             }
+
             SwipeDirection::Center => {
                 if is_double_tap {
                     game_with_menu.0.enter_or_space_pressed();
@@ -100,25 +105,25 @@ impl TouchPositions {
         if (position_x > x_extent_third && position_x < x_extent_third * 2)
             && (position_y < y_extent_third)
         {
-            return SwipeDirection::Up;
+            SwipeDirection::Up
         } else if (position_x < x_extent_third * 2 && position_x > x_extent_third)
             && (position_y > y_extent_third * 2)
         {
-            return SwipeDirection::Down;
+            SwipeDirection::Down
         } else if (position_x < x_extent_third)
             && (position_y > y_extent_third && position_y < y_extent_third * 2)
         {
-            return SwipeDirection::Left;
+            SwipeDirection::Left
         } else if (position_x > x_extent_third * 2)
             && (position_y > y_extent_third && position_y < y_extent_third * 2)
         {
-            return SwipeDirection::Right;
+            SwipeDirection::Right
         } else if (position_x > x_extent_third && position_x < x_extent_third * 2)
             && (position_y < y_extent_third * 2 && position_y > y_extent_third)
         {
-            return SwipeDirection::Center;
+            SwipeDirection::Center
         } else {
-            return SwipeDirection::NoOp;
+            SwipeDirection::NoOp
         }
     }
 }
@@ -136,6 +141,7 @@ fn main() {
 
     app.init_resource::<GameWithMenuResource>();
 
+    app.init_resource::<EntityResource>();
     app.init_resource::<TouchPositions>();
     app.init_resource::<Entities>();
 
@@ -170,6 +176,7 @@ fn main() {
             Update,
             snake_space_pressed.run_if(input_just_pressed(KeyCode::Space)),
         );
+
     load_internal_binary_asset!(
         app,
         Handle::default(),
@@ -179,9 +186,9 @@ fn main() {
 
     app.run();
 }
-const X_EXTENT: u32 = 1000;
-const Y_EXTENT: u32 = 600;
 
+const X_EXTENT: u32 = 800;
+const Y_EXTENT: u32 = 600;
 fn setup(mut commands: Commands) {
     let projection = Projection::Orthographic(OrthographicProjection {
         scaling_mode: bevy::camera::ScalingMode::Fixed {
@@ -251,6 +258,7 @@ struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j> {
         ),
         Without<MeshMaterial2d<ColorMaterial>>,
     >,
+    overlay_text: Option<Entity>,
 }
 
 impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
@@ -269,7 +277,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
             Some(t) => {
                 let (mut transform, mut vis, mut color, mut text_comp) =
                     self.text_query.get_mut(t).expect("Cannot fail");
-                transform.translation = Vec3::new(text_x as f32, text_y as f32, text_z);
+                transform.translation = Vec3::new(text_x, text_y, text_z);
                 *vis = Visibility::Visible;
                 *color = text_color;
                 text_comp.0 = text.to_string();
@@ -301,6 +309,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
             *vis = Visibility::Hidden;
         });
     }
+
     fn height(&self) -> usize {
         Y_EXTENT as usize
     }
@@ -352,11 +361,11 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
                 let (mut transform, mut vis, mut color, mut mesh) =
                     self.rect_query.get_mut(rect).expect("Cannot fail");
                 //   Changing the position to the desired position (See rect_x/y/z)
-                transform.translation = Vec3::new(rect_x as f32, rect_y as f32, rect_z);
+                transform.translation = Vec3::new(rect_x, rect_y, rect_z);
                 //   Making the rectangle visible
                 *vis = Visibility::Visible;
                 *mesh = Mesh2d(rectangle);
-                //   Changing the color the color_material_handle color
+                //   Changing to the color of the color_material_handle
                 *color = MeshMaterial2d(color_material_handle);
                 //   Adding the drawn rectangle to the used list
                 self.entities.used_rects.push(rect);
@@ -364,7 +373,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
             None => {
                 let rectangle_entity = self.commands.spawn((
                     MeshMaterial2d(color_material_handle),
-                    Transform::from_xyz(rect_x as f32, rect_y as f32, rect_z),
+                    Transform::from_xyz(rect_x, rect_y, rect_z),
                     Mesh2d(rectangle),
                 ));
 
@@ -387,8 +396,13 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
 fn update_time(mut game_with_menu: ResMut<GameWithMenuResource>) {
     game_with_menu.0.update(Instant::now());
 }
+
+#[derive(Default, Resource)]
+struct EntityResource(Option<Entity>);
+
+#[allow(clippy::too_many_arguments)]
 fn draw_frame(
-    commands: Commands,
+    mut commands: Commands,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<ColorMaterial>>,
     mut entities: ResMut<Entities>,
@@ -406,6 +420,7 @@ fn draw_frame(
         (&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d),
         Without<MeshMaterial2d<ColorMaterial>>,
     >,
+    mut overlay_text: ResMut<EntityResource>,
 ) {
     //   Adding all used rectangles to the unused ones.
     {
@@ -418,15 +433,63 @@ fn draw_frame(
         buffer.append(&mut entities.used_text);
         entities.unused_text.append(&mut buffer);
     }
+
+    let overlay = match overlay_text.0 {
+        Some(t) => Some(t),
+        None => {
+            let touch_overlay_text = initialize_text(&mut commands);
+
+            match overlay_text.0 {
+                Some(_) => (),
+                None => overlay_text.0 = Some(touch_overlay_text),
+            }
+
+            Some(touch_overlay_text)
+        }
+    };
     let mut frame = Frame {
-        commands,
         meshes,
         materials,
         entities,
         rect_query,
         text_query,
+        overlay_text: overlay,
+        commands,
     };
+
+    if game_with_menu.0.is_game_running() {
+        if let Ok(mut p) = frame
+            .text_query
+            .get_mut(frame.overlay_text.expect("Cannot Fail!"))
+        {
+            *p.1 = Visibility::Hidden;
+        }
+    } else if let Ok(mut p) = frame
+        .text_query
+        .get_mut(frame.overlay_text.expect("Cannot Fail!"))
+    {
+        *p.1 = Visibility::Visible;
+        // TODO: Find the size of the text and change 2.5 and 2.75 to 2 and add the size
+        *p.0 = Transform::from_xyz((X_EXTENT) as f32 / 2.5, (X_EXTENT) as f32 / 2.75, 0.)
+    }
     game_with_menu.0.draw(&mut frame);
+}
+
+fn initialize_text(commands: &mut Commands) -> Entity {
+    let text_font: TextFont = TextFont {
+        font_size: (X_EXTENT / 50) as f32,
+        ..Default::default()
+    };
+
+    let text_color = TextColor(Color::linear_rgb(1., 1., 1.));
+    let touch_overlay_text = commands.spawn((
+        Text2d::new("Show touch overlay".to_string()),
+        text_font,
+        Transform::from_xyz(0., 100., 0.),
+        Text2dShadow::default(),
+        text_color,
+    ));
+    touch_overlay_text.id()
 }
 
 fn touch_system(
@@ -441,17 +504,12 @@ fn touch_system(
         // No fingers are tapping
         None => {
             mouse_positions.mouse_positions = None;
-
-            return;
         }
 
         // A finger or more are tapping.
         Some(touch) => match mouse_positions.mouse_positions {
             // Hold
-            Some(_) => {
-                return;
-            }
-
+            Some(_) => {}
             // Tap
             None => {
                 mouse_positions.mouse_positions = Some(touch.position().into());

@@ -12,6 +12,13 @@ pub struct GameWithMenu {
     game_or_menu: GameOrMenu,
 }
 impl GameWithMenu {
+    pub fn is_game_running(&self) -> bool {
+        self.game_or_menu == GameOrMenu::InGame
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.game.is_paused()
+    }
     #[cfg(test)]
     pub fn new(difficulty: GameDifficulty) -> Self {
         GameWithMenu {
