@@ -5,7 +5,7 @@ use web_time::Duration;
 
 use bevy::{
     asset::load_internal_binary_asset, input::common_conditions::input_just_pressed,
-    platform::time::Instant, prelude::*, sprite::Text2dShadow,
+    platform::time::Instant, prelude::*, sprite::Text2dShadow, text::TextLayoutInfo,
 };
 
 use snake_game::{game_with_menu::GameWithMenu, traits::DrawableOn};
@@ -140,7 +140,6 @@ fn main() {
     }));
 
     app.init_resource::<GameWithMenuResource>();
-
     app.init_resource::<EntityResource>();
     app.init_resource::<TouchPositions>();
     app.init_resource::<Entities>();
@@ -229,9 +228,11 @@ struct Entities {
     mesh_map: BTreeMap<(usize, usize), AssetId<Mesh>>,
     unused_text: Vec<Entity>,
     used_text: Vec<Entity>,
+    overlay_box_position: Option<Vec2>,
+    show_overlay: bool,
 }
 
-struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j> {
+struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j, 'k> {
     commands: Commands<'a, 'b>,
     meshes: ResMut<'a, Assets<Mesh>>,
     materials: ResMut<'a, Assets<ColorMaterial>>,
@@ -255,13 +256,14 @@ struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j> {
             &'g mut Visibility,
             &'h mut TextColor,
             &'i mut Text2d,
+            &'k mut TextLayoutInfo,
         ),
         Without<MeshMaterial2d<ColorMaterial>>,
     >,
     overlay_text: Option<Entity>,
 }
 
-impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
+impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
     fn draw_text(&mut self, text: &str, color_rgb: (u8, u8, u8), x: f32, y: f32, size: f32) {
         let text_x = x - (X_EXTENT / 2) as f32;
         let text_y = -y + (Y_EXTENT / 2) as f32;
@@ -275,7 +277,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
 
         match self.entities.unused_text.pop() {
             Some(t) => {
-                let (mut transform, mut vis, mut color, mut text_comp) =
+                let (mut transform, mut vis, mut color, mut text_comp, _) =
                     self.text_query.get_mut(t).expect("Cannot fail");
                 transform.translation = Vec3::new(text_x, text_y, text_z);
                 *vis = Visibility::Visible;
@@ -303,8 +305,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
         //   Going over all leftover text and then doing the following:
         self.entities.unused_text.iter().for_each(|entity| {
             //   Destructuring queries entity
-            let (_transform, mut vis, _, _text) =
-                self.text_query.get_mut(*entity).expect("Cannot fail");
+            let (_, mut vis, _, _, _) = self.text_query.get_mut(*entity).expect("Cannot fail");
             //   Changing their visibility to invisible
             *vis = Visibility::Hidden;
         });
@@ -416,8 +417,14 @@ fn draw_frame(
         ),
         Without<Text2d>,
     >,
-    text_query: Query<
-        (&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d),
+    mut text_query: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut TextColor,
+            &mut Text2d,
+            &mut TextLayoutInfo,
+        ),
         Without<MeshMaterial2d<ColorMaterial>>,
     >,
     mut overlay_text: ResMut<EntityResource>,
@@ -437,7 +444,7 @@ fn draw_frame(
     let overlay = match overlay_text.0 {
         Some(t) => Some(t),
         None => {
-            let touch_overlay_text = initialize_text(&mut commands);
+            let touch_overlay_text = initialize_overlay_text(&mut commands);
 
             match overlay_text.0 {
                 Some(_) => (),
@@ -447,6 +454,31 @@ fn draw_frame(
             Some(touch_overlay_text)
         }
     };
+
+    if game_with_menu.0.is_game_running() {
+        if let Ok(mut p) = text_query.get_mut(overlay.expect("Cannot Fail!")) {
+            *p.1 = Visibility::Hidden;
+        }
+    } else if let Ok(mut p) = text_query.get_mut(overlay.expect("Cannot Fail!")) {
+        *p.1 = Visibility::Visible;
+
+        entities.overlay_box_position = Some(vec2(
+            ((X_EXTENT) as f32) / 2. - p.4.size.x / 2.,
+            ((Y_EXTENT) as f32) / 2. - p.4.size.y / 2.,
+        ));
+        *p.0 = Transform::from_xyz(
+            entities
+                .overlay_box_position
+                .expect("INVARIANT. CANNOT FAIL!!!")
+                .x,
+            entities
+                .overlay_box_position
+                .expect("INVARIANT. CANNOT FAIL!!!")
+                .y,
+            0.,
+        );
+    }
+
     let mut frame = Frame {
         meshes,
         materials,
@@ -457,27 +489,12 @@ fn draw_frame(
         commands,
     };
 
-    if game_with_menu.0.is_game_running() {
-        if let Ok(mut p) = frame
-            .text_query
-            .get_mut(frame.overlay_text.expect("Cannot Fail!"))
-        {
-            *p.1 = Visibility::Hidden;
-        }
-    } else if let Ok(mut p) = frame
-        .text_query
-        .get_mut(frame.overlay_text.expect("Cannot Fail!"))
-    {
-        *p.1 = Visibility::Visible;
-        // TODO: Find the size of the text and change 2.5 and 2.75 to 2 and add the size
-        *p.0 = Transform::from_xyz((X_EXTENT) as f32 / 2.5, (X_EXTENT) as f32 / 2.75, 0.)
-    }
     game_with_menu.0.draw(&mut frame);
 }
 
-fn initialize_text(commands: &mut Commands) -> Entity {
+fn initialize_overlay_text(commands: &mut Commands) -> Entity {
     let text_font: TextFont = TextFont {
-        font_size: (X_EXTENT / 50) as f32,
+        font_size: (X_EXTENT / 25) as f32,
         ..Default::default()
     };
 
@@ -496,6 +513,15 @@ fn touch_system(
     touches: Res<Touches>,
     mut mouse_positions: ResMut<TouchPositions>,
     game_with_menu: ResMut<GameWithMenuResource>,
+    text_query: Query<(
+        &mut Transform,
+        &mut Visibility,
+        &mut TextColor,
+        &mut Text2d,
+        &mut TextLayoutInfo,
+    )>,
+    overlay_text: Res<EntityResource>,
+    mut entities: ResMut<Entities>,
 ) {
     // We here need to take one finger. touches.iter().next() captures A finger if there is one.
     // We need this to set the position and detect that a finger was pressed.
@@ -512,6 +538,37 @@ fn touch_system(
             Some(_) => {}
             // Tap
             None => {
+                let box_x_center_bevy = entities
+                    .overlay_box_position
+                    .expect("INVARIANT: CANNOT FAIL!!!")
+                    .x;
+                let box_y_center_bevy = entities
+                    .overlay_box_position
+                    .expect("INVARIANT: CANNOT FAIL!!!")
+                    .y;
+
+                let size = text_query
+                    .get(overlay_text.0.expect("Cannot fail"))
+                    .expect("Cannot fail")
+                    .4
+                    .size;
+
+                let box_x_center_touch = box_x_center_bevy + X_EXTENT as f32 / 2.;
+                let box_y_center_touch = -box_y_center_bevy + Y_EXTENT as f32 / 2.;
+                let box_down_boundary = box_y_center_touch + size.y / 2.;
+                let box_up_boundary = box_y_center_touch - size.y / 2.;
+                let box_left_boundary = box_x_center_touch - size.x / 2.;
+                let box_right_boundary = box_x_center_touch + size.x / 2.;
+
+                if touch.position().x < box_right_boundary
+                    && touch.position().x > box_left_boundary
+                    && touch.position().y < box_down_boundary
+                    && touch.position().y > box_up_boundary
+                    && !game_with_menu.0.is_game_running()
+                {
+                    entities.show_overlay = !entities.show_overlay;
+                    println!("Show overlay: {}", entities.show_overlay);
+                }
                 mouse_positions.mouse_positions = Some(touch.position().into());
                 mouse_positions.on_tap(game_with_menu);
             }
