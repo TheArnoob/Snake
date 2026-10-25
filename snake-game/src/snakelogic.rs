@@ -18,7 +18,7 @@ pub struct SnakeLogic {
     /// The amount of growth squares missing to be covered before you move normally.
     amount_of_growth: usize,
     growth_per_food: usize,
-    /// **A boolean that indicates wether you can change direction or not.
+    /// **A boolean that indicates whether you can change direction or not.
     /// After you change direction, it is false. Default is true**
     can_change_direction: bool,
 }
@@ -148,7 +148,7 @@ impl SnakeLogic {
         }
         GameResult::NoOp
     }
-    /// **This function moves the snake by the number of steps in the args based on the direction of** [`self`] **and returns wether the game is over or not.
+    /// **This function moves the snake by the number of steps in the args based on the direction of** [`self`] **and returns whether the game is over or not.
     /// It also alters** [`self`] **s snake position and may alter food position.**
     pub fn next_step(&mut self) -> GameResult {
         self.can_change_direction = true;
@@ -176,8 +176,8 @@ impl SnakeLogic {
     }
 
     fn random_square(width: usize, height: usize) -> (usize, usize) {
-        let square_x = rand::rng().random_range(0..width) as usize;
-        let square_y = rand::rng().random_range(0..height) as usize;
+        let square_x = rand::rng().random_range(0..width);
+        let square_y = rand::rng().random_range(0..height);
         (square_x, square_y)
     }
 

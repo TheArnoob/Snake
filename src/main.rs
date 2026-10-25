@@ -130,7 +130,7 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                 .draw(&mut IcedFrame(frame));
         });
 
-        vec![my_snake]
+        return vec![my_snake];
     }
 
     fn update(

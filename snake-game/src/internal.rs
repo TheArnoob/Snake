@@ -1,6 +1,6 @@
 #[derive(Debug, PartialEq, Default, Clone)]
 #[must_use]
-/// This enum tells wether the game is over or not
+/// This enum tells whether the game is over or not
 pub enum GameResult {
     #[default]
     NoOp,

@@ -128,7 +128,7 @@ fn main() {
             snake_space_pressed.run_if(input_just_pressed(KeyCode::Space)),
         )
         .add_systems(Update, (update_time, draw_frame).chain())
-        .add_systems(Update, mouse_system)
+        .add_systems(Update, touches)
         .add_systems(
             Update,
             snake_left_pressed.run_if(input_just_pressed(KeyCode::ArrowLeft)),
@@ -405,43 +405,6 @@ fn draw_frame(
     game_with_menu.0.draw(&mut frame);
 }
 
-fn mouse_system(
-    windows: Query<&Window>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<Camera>>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    mut mouse_positions: ResMut<MousePositions>,
-    mut game_with_menu: ResMut<GameWithMenuResource>,
-) {
-    let window = windows.single();
-    let (camera, camera_transform) = camera_q.single().unwrap();
-
-    if buttons.pressed(MouseButton::Left) {
-        if let Some(world_position) = window
-            .unwrap()
-            .cursor_position()
-            .and_then(|cursor| camera.viewport_to_world_2d(camera_transform, cursor).ok())
-        {
-            mouse_positions
-                .mouse_positions
-                .push_back(world_position.into());
-
-            if mouse_positions.mouse_positions.len() > 1000 {
-                mouse_positions.mouse_positions.pop_front();
-            }
-        }
-    } else if !buttons.pressed(MouseButton::Left) {
-        match mouse_positions.direction() {
-            MouseDirection::Up => game_with_menu.0.up_pressed(),
-            MouseDirection::Down => game_with_menu.0.down_pressed(),
-            MouseDirection::Left => game_with_menu.0.left_pressed(),
-            MouseDirection::Right => game_with_menu.0.right_pressed(),
-            MouseDirection::Tap => game_with_menu.0.enter_or_space_pressed(),
-            MouseDirection::NoOp => {}
-        }
-        mouse_positions.mouse_positions.clear();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -581,5 +544,28 @@ mod tests {
             let mouse_positions = MousePositions { mouse_positions };
             assert_eq!(mouse_positions.direction(), MouseDirection::Left)
         }
+    }
+}
+
+fn touches(touches: Res<Touches>) {
+    for finger in touches.iter() {
+        if touches.just_pressed(finger.id()) {
+            println!("A new touch with ID {} just began.", finger.id());
+        }
+        println!(
+            "Finger {} is at position ({},{}), started from ({},{}).",
+            finger.id(),
+            finger.position().x,
+            finger.position().y,
+            finger.start_position().x,
+            finger.start_position().y,
+        );
+    }
+
+    for finger in touches.iter_just_released() {
+        println!("Touch with ID {} just ended.", finger.id());
+    }
+    for finger in touches.iter_just_canceled() {
+        println!("Touch with ID {} was canceled.", finger.id());
     }
 }
