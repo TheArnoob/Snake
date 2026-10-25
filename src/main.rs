@@ -1,4 +1,6 @@
+use iced::event;
 use iced::keyboard::Key;
+use iced::task::Task;
 use iced::widget::canvas::event::Status::{Captured, Ignored};
 use iced::widget::canvas::{Frame, Geometry, Text};
 use iced::{Color, Point, window};
@@ -25,6 +27,7 @@ struct SnakeGUI {
 #[derive(Debug, Clone, Copy)]
 enum Message {
     Tick(Instant),
+    Close,
 }
 
 impl Default for Message {
@@ -34,13 +37,16 @@ impl Default for Message {
 }
 
 impl SnakeGUI {
-    fn update(&mut self, message: Message) {
+    fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick(now) => {
                 self.now = now;
                 self.game_with_menu.lock().expect("Poisoned").update(now);
                 self.system_cache.clear();
+                Task::none()
             }
+            // Gracefully close the window instead of calling process::exit.
+            Message::Close => window::get_oldest().and_then(|id| window::close(id)),
         }
     }
 
@@ -53,7 +59,13 @@ impl SnakeGUI {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        window::frames().map(Message::Tick)
+        let frames = window::frames().map(Message::Tick);
+        let close_on_escape = event::listen_with(|event, _status, _window| match event {
+            iced::event::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. })
+                if key == Key::Named(iced::keyboard::key::Named::Escape) => Some(Message::Close),
+            _ => None,
+        });
+        Subscription::batch([frames, close_on_escape])
     }
 }
 
@@ -174,9 +186,8 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                         let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
                         game_with_menu.enter_or_space_pressed();
                         (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::Escape) {
-                        std::process::exit(0)
                     } else {
+                        // Escape is handled at the application level (closes the window).
                         (Ignored, None)
                     }
                 }
@@ -184,7 +195,7 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                     key: _,
                     location: _,
                     modifiers: _,
-                } => (iced::widget::canvas::event::Status::Captured, None),
+                } => (Ignored, None),
                 iced::keyboard::Event::ModifiersChanged(_modifiers) => (Ignored, None),
             },
         }
