@@ -133,7 +133,14 @@ impl SnakeLogic {
             None => return GameResult::GameOver,
         };
         if self.snake().contains(&new_head) && self.direction != Direction::None {
-            return GameResult::GameOver;
+            // Chasing your own tail is allowed: moving onto the cell the tail
+            // currently occupies is fine as long as the tail vacates that cell
+            // this step (no pending growth). While growing, the tail stays put,
+            // so hitting it is still game over.
+            let tail_vacates = self.amount_of_growth == 0;
+            if !(self.position_snake.front() == Some(&new_head) && tail_vacates) {
+                return GameResult::GameOver;
+            }
         }
         self.position_snake.push_back(new_head);
         if self.amount_of_growth == 0 {
@@ -371,11 +378,15 @@ mod tests {
 
             assert!(logic.next_step().is_over());
 
-            // Snake hits self.
+            // Chasing the tail: moving onto the cell the tail vacates this step is allowed.
             logic.position_snake = vec![(2, 3), (2, 2), (1, 2), (1, 3)].into();
             logic.direction = Direction::Right;
 
-            assert!(logic.next_step().is_over());
+            assert!(!logic.next_step().is_over());
+            assert_eq!(
+                *logic.snake(),
+                vec![(2usize, 2usize), (1, 2), (1, 3), (2, 3)]
+            );
 
             // Normal.
             logic.position_snake = vec![(2, 0), (2, 1), (3, 1), (3, 0)].into();
@@ -481,11 +492,15 @@ mod tests {
 
             assert!(logic.next_step().is_over());
 
-            // Snake hits self.
+            // Chasing the tail: moving onto the cell the tail vacates this step is allowed.
             logic.position_snake = vec![(1, 4), (2, 4), (2, 3), (1, 3)].into();
             logic.direction = Direction::Down;
 
-            assert!(logic.next_step().is_over());
+            assert!(!logic.next_step().is_over());
+            assert_eq!(
+                *logic.snake(),
+                vec![(2usize, 4usize), (2, 3), (1, 3), (1, 4)]
+            );
 
             // Normal
             logic.position_snake = vec![(4, 0), (3, 0), (2, 0), (1, 0)].into();
@@ -553,6 +568,27 @@ mod tests {
             assert!(!logic.next_step().is_over());
             assert_eq!(*logic.snake(), vec![(3, 1), (2, 1), (1, 1), (0, 1)])
         }
+    }
+
+    #[test]
+    fn moving_into_tail() {
+        // No pending growth: the tail vacates its cell this step, so chasing
+        // your own tail is allowed.
+        let mut logic = SnakeLogic::new(10, 10).unwrap();
+        logic.position_snake = vec![(2, 3), (2, 2), (1, 2), (1, 3)].into();
+        logic.direction = Direction::Right;
+
+        assert_eq!(logic.amount_of_growth, 0);
+        assert!(!logic.next_step().is_over());
+        assert_eq!(*logic.snake(), vec![(2usize, 2usize), (1, 2), (1, 3), (2, 3)]);
+
+        // Pending growth: the tail stays put this step, so hitting it is game over.
+        let mut logic = SnakeLogic::new(10, 10).unwrap();
+        logic.position_snake = vec![(2, 3), (2, 2), (1, 2), (1, 3)].into();
+        logic.amount_of_growth = 1;
+        logic.direction = Direction::Right;
+
+        assert!(logic.next_step().is_over());
     }
 
     #[test]

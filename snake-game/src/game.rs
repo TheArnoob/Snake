@@ -36,7 +36,6 @@ pub enum GameDifficulty {
     Extreme,
     Insane,
     VeryEasy,
-    VeryHard,
 }
 
 impl GameDifficulty {
@@ -46,7 +45,6 @@ impl GameDifficulty {
     pub const TIMESTEP_EXTREME: Duration = Duration::from_millis(40);
     pub const TIMESTEP_INSANE: Duration = Duration::from_millis(30);
     pub const TIMESTEP_VERYEASY: Duration = Duration::from_millis(400);
-    pub const TIMESTEP_VERYHARD: Duration = Duration::from_millis(150);
 
     pub fn timestep(&self) -> Duration {
         match self {
@@ -56,7 +54,6 @@ impl GameDifficulty {
             GameDifficulty::Extreme => Self::TIMESTEP_EXTREME,
             GameDifficulty::Insane => Self::TIMESTEP_INSANE,
             GameDifficulty::VeryEasy => Self::TIMESTEP_VERYEASY,
-            GameDifficulty::VeryHard => Self::TIMESTEP_VERYHARD,
         }
     }
 
@@ -68,7 +65,6 @@ impl GameDifficulty {
             GameDifficulty::Extreme => (45, 45),
             GameDifficulty::Insane => (55, 55),
             GameDifficulty::VeryEasy => (8, 8),
-            GameDifficulty::VeryHard => (50, 50),
         }
     }
 }
