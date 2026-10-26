@@ -44,10 +44,6 @@ fn main() {
         .add_systems(
             Update,
             snake_space_pressed.run_if(input_just_pressed(KeyCode::Enter)),
-        )
-        .add_systems(
-            Update,
-            snake_space_pressed.run_if(input_just_pressed(KeyCode::Space)),
         );
     load_internal_binary_asset!(
         app,
