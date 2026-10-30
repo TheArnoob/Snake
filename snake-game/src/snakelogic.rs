@@ -149,6 +149,13 @@ impl SnakeLogic {
             self.amount_of_growth -= 1;
         }
 
+        // Win condition: the snake now covers every cell of the board.
+        // Checked before generating new food because there is no free cell
+        // left for it (`generate_food_inner` would loop forever).
+        if self.position_snake.len() >= self.width * self.height {
+            return GameResult::Won;
+        }
+
         if new_head == self.food() {
             self.amount_of_growth += self.growth_per_food;
             self.position_food = self.generate_food();
@@ -589,6 +596,28 @@ mod tests {
         logic.direction = Direction::Right;
 
         assert!(logic.next_step().is_over());
+    }
+
+    #[test]
+    fn filling_the_board_is_a_win() {
+        // 5×5 board: the snake covers every cell except (0,0). The head at
+        // (1,0) moves Left onto the food in (0,0) while growing, so after
+        // this step the snake fills all 25 cells → Won.
+        let mut logic = SnakeLogic::new(5, 5).unwrap();
+        let mut snake: VecDeque<(usize, usize)> = (0..25)
+            .map(|i| (i % 5, i / 5))
+            .filter(|c| *c != (0, 0) && *c != (1, 0))
+            .collect();
+        snake.push_back((1, 0)); // head is at the back of the deque
+        logic.position_snake = snake;
+        logic.position_food = (0, 0);
+        logic.amount_of_growth = 1;
+        logic.direction = Direction::Left;
+
+        let result = logic.next_step();
+        assert!(result.is_won());
+        assert!(!result.is_over());
+        assert_eq!(logic.snake().len(), 25);
     }
 
     #[test]

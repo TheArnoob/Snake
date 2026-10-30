@@ -2,7 +2,10 @@ use bevy::platform::time::Instant;
 use std::collections::BTreeMap;
 
 use bevy::{
-    asset::load_internal_binary_asset, input::common_conditions::input_just_pressed, prelude::*,
+    asset::load_internal_binary_asset,
+    camera::{OrthographicProjection, Projection, ScalingMode},
+    input::common_conditions::input_just_pressed,
+    prelude::*,
     sprite::Text2dShadow,
 };
 
@@ -59,7 +62,17 @@ const X_EXTENT: f32 = 1220.;
 const Y_EXTENT: f32 = 620.;
 
 fn setup(mut commands: Commands) {
-    commands.spawn(Camera2d);
+    // The board is drawn in a fixed X_EXTENT × Y_EXTENT world region centered
+    // at the origin. Size the camera projection to exactly that region so the
+    // board always fills the screen (stretched if the window aspect differs).
+    let projection = Projection::Orthographic(OrthographicProjection {
+        scaling_mode: ScalingMode::Fixed {
+            width: X_EXTENT,
+            height: Y_EXTENT,
+        },
+        ..OrthographicProjection::default_2d()
+    });
+    commands.spawn((Camera2d, projection));
 }
 
 fn snake_space_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
@@ -86,8 +99,11 @@ fn snake_down_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
 struct Entities {
     used_rects: Vec<Entity>,
     unused_rects: Vec<Entity>,
-    materials: BTreeMap<(u8, u8, u8), AssetId<ColorMaterial>>,
-    mesh_map: BTreeMap<(usize, usize), AssetId<Mesh>>,
+    // Strong handles are kept so bevy never drops these assets while the app
+    // runs. Storing only AssetIds let meshes get dropped once no entity
+    // displayed that size anymore, and made lookups panic.
+    materials: BTreeMap<(u8, u8, u8), Handle<ColorMaterial>>,
+    mesh_map: BTreeMap<(usize, usize), Handle<Mesh>>,
     unused_text: Vec<Entity>,
     used_text: Vec<Entity>,
 }
@@ -183,36 +199,27 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
         color_rgb: (u8, u8, u8),
         top_left: (usize, usize),
     ) {
-        //   Position xyz for rectangle
-        let rect_x = (top_left.0 as f32) - X_EXTENT / 2.;
-        let rect_y = -(top_left.1 as f32) + Y_EXTENT / 2.;
+        //   Position xyz for rectangle. Bevy centers the mesh on its transform,
+        //   so offset by half the size to make `top_left` a true top-left corner.
+        let rect_x = (top_left.0 as f32) + (size.0 as f32) / 2. - X_EXTENT / 2.;
+        let rect_y = -(top_left.1 as f32) - (size.1 as f32) / 2. + Y_EXTENT / 2.;
         let rect_z = 0.;
-        //   This takes the color id from the btreemap and inserts the id if it is not there.
-        let color_id = self.entities.materials.entry(color_rgb).or_insert(
-            self.materials
-                .add(Color::linear_rgb(
+        //   Keep strong handles in the pool so bevy never drops these assets.
+        let color_material_handle = (*self.entities.materials.entry(color_rgb).or_insert_with(
+            || {
+                self.materials.add(Color::linear_rgb(
                     color_rgb.0 as f32 / 255.,
                     color_rgb.1 as f32 / 255.,
                     color_rgb.2 as f32 / 255.,
                 ))
-                .id(),
-        );
+            },
+        ))
+        .clone();
 
-        let color_material_handle = self
-            .materials
-            .get_strong_handle(*color_id)
-            .expect("Cannot fail");
-
-        let rectangle_id = self.entities.mesh_map.entry(size).or_insert(
-            self.meshes
-                .add(Rectangle::new(size.0 as f32, size.1 as f32))
-                .id(),
-        );
-
-        let rectangle = self
-            .meshes
-            .get_strong_handle(*rectangle_id)
-            .expect("Cannot fail");
+        let rectangle = (*self.entities.mesh_map.entry(size).or_insert_with(|| {
+            self.meshes.add(Rectangle::new(size.0 as f32, size.1 as f32))
+        }))
+        .clone();
 
         match self.entities.unused_rects.pop() {
             Some(rect) => {
@@ -231,6 +238,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
             None => {
                 let rectangle_entity = self.commands.spawn((
                     MeshMaterial2d(color_material_handle),
+                    Visibility::Visible,
                     Transform::from_xyz(rect_x, rect_y, rect_z),
                     Mesh2d(rectangle),
                 ));
@@ -316,5 +324,92 @@ fn touches(touches: Res<Touches>) {
     }
     for finger in touches.iter_just_canceled() {
         println!("Touch with ID {} was canceled.", finger.id());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::AssetApp;
+
+    /// Old pattern: keep only an `AssetId`. Once no entity references the mesh,
+    /// bevy drops it and `get_strong_handle` fails — the game's panic.
+    #[test]
+    fn mesh_id_stale() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(AssetPlugin::default());
+        app.init_asset::<Mesh>();
+
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Rectangle::new(48., 24.));
+        let id = handle.id();
+        drop(handle); // no strong references left
+
+        app.update(); // track_assets processes the drop
+
+        assert!(app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .get_strong_handle(id)
+            .is_none());
+    }
+
+    /// Alternating sizes reuse one entity with different meshes, so a size can be
+    /// unreferenced between frames. The old code panicked in `fill_rectangle`.
+    #[test]
+    fn rect_reuse() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(AssetPlugin::default());
+        app.init_asset::<Mesh>();
+        app.init_asset::<ColorMaterial>();
+        app.init_resource::<Entities>();
+        app.insert_resource(TestCounter(0));
+        app.add_systems(Update, draw_rect_test);
+
+        for _ in 0..6 {
+            app.update();
+        }
+
+        let entities = app.world().resource::<Entities>();
+        assert_eq!(entities.used_rects.len(), 1);
+    }
+
+    #[derive(Resource, Default)]
+    struct TestCounter(u32);
+
+    fn draw_rect_test(
+        commands: Commands,
+        meshes: ResMut<Assets<Mesh>>,
+        materials: ResMut<Assets<ColorMaterial>>,
+        mut entities: ResMut<Entities>,
+        mut counter: ResMut<TestCounter>,
+        rect_query: Query<
+            (
+                &mut Transform,
+                &mut Visibility,
+                &mut MeshMaterial2d<ColorMaterial>,
+                &mut Mesh2d,
+            ),
+            Without<Text2d>,
+        >,
+        text_query: Query<(&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d), Without<MeshMaterial2d<ColorMaterial>>>,
+    ) {
+        let mut buffer = Vec::new();
+        buffer.append(&mut entities.used_rects);
+        entities.unused_rects.append(&mut buffer);
+
+        let size = if counter.0 % 2 == 0 { (48usize, 24) } else { (49, 25) };
+        counter.0 += 1;
+
+        let mut frame = Frame {
+            commands,
+            meshes,
+            materials,
+            entities,
+            rect_query,
+            text_query,
+        };
+        frame.fill_rectangle(size, (0, 255, 0), (0, 0));
     }
 }

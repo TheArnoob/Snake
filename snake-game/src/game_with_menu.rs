@@ -85,7 +85,7 @@ impl GameWithMenu {
                     Difficulty::VeryEasy => GameDifficulty::VeryEasy,
                 };
 
-                if self.game.is_over() {
+                if self.game.is_over() || self.game.is_won() {
                     self.game_or_menu = GameOrMenu::InMainMenu;
                     self.game = SnakeGame::new(difficulty)
                 } else {
@@ -149,11 +149,13 @@ impl GameWithMenu {
                     (game_width, game_height),
                 );
 
+                // Relative to the frame so it stays on screen in both
+                // frontends (bevy's frame is a fixed 1220×620).
                 frame.draw_text(
                     &format!("Your score: {:?}", self.game.score()),
                     (255, 255, 255),
-                    500,
-                    700,
+                    frame.width() / 2,
+                    text_size as usize,
                     25f32,
                 );
 
@@ -164,6 +166,17 @@ impl GameWithMenu {
                             self.game.score()
                         ),
                         (255, 0, 0),
+                        frame.width() / 2,
+                        frame.height() / 2,
+                        25f32,
+                    );
+                } else if self.game.is_won() {
+                    frame.draw_text(
+                        &format!(
+                            "You win! Press space to start a new game. Your score: {:?}",
+                            self.game.score()
+                        ),
+                        (0, 255, 0),
                         frame.width() / 2,
                         frame.height() / 2,
                         25f32,
@@ -200,17 +213,16 @@ pub fn draw_snake_square<T: DrawableOn>(
     (square_x, square_y): (usize, usize),
     (game_square_width, game_square_height): (usize, usize),
 ) {
-    let h_s = frame.height() / game_square_height;
-    let w_s = frame.width() / game_square_width;
-    let ix = square_x * w_s;
-    let iy = square_y * h_s;
-    let top_left = (ix as f32, iy as f32);
+    // Tile the frame exactly with floor arithmetic: column x spans
+    // [x * W / N, (x + 1) * W / N] pixels, so the last column/row absorbs
+    // the remainder of integer division and no gap remains on the right or
+    // bottom edge.
+    let x0 = square_x * frame.width() / game_square_width;
+    let x1 = (square_x + 1) * frame.width() / game_square_width;
+    let y0 = square_y * frame.height() / game_square_height;
+    let y1 = (square_y + 1) * frame.height() / game_square_height;
 
-    frame.fill_rectangle(
-        (w_s, h_s),
-        (color.0, color.1, color.2),
-        (top_left.0 as usize, top_left.1 as usize),
-    );
+    frame.fill_rectangle((x1 - x0, y1 - y0), color, (x0, y0));
 }
 
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
@@ -225,8 +237,9 @@ mod tests {
     use crate::{
         Direction,
         game::GameDifficulty,
-        game_with_menu::{GameOrMenu, GameWithMenu},
+        game_with_menu::{draw_snake_square, GameOrMenu, GameWithMenu},
         menu::SelectedOption,
+        traits::DrawableOn,
     };
 
     #[test]
@@ -302,5 +315,94 @@ mod tests {
         game_with_menu.enter_or_space_pressed();
 
         assert_eq!(game_with_menu.game.is_paused(), true);
+    }
+
+    // A frame that records every rectangle it is asked to fill.
+    struct RecordingFrame {
+        width: usize,
+        height: usize,
+        rects: Vec<((usize, usize), (usize, usize))>,
+        texts: Vec<(String, usize, usize)>,
+    }
+
+    impl DrawableOn for RecordingFrame {
+        fn draw_text(
+            &mut self,
+            text: &str,
+            _color_rgb: (u8, u8, u8),
+            x: usize,
+            y: usize,
+            _size: f32,
+        ) {
+            self.texts.push((text.to_string(), x, y));
+        }
+
+        fn height(&self) -> usize {
+            self.height
+        }
+
+        fn width(&self) -> usize {
+            self.width
+        }
+
+        fn fill_rectangle(
+            &mut self,
+            size: (usize, usize),
+            _color_rgb: (u8, u8, u8),
+            top_left: (usize, usize),
+        ) {
+            self.rects.push((top_left, size));
+        }
+    }
+
+    #[test]
+    fn draw_snake_square_tiles_the_frame_exactly() {
+        let (width, height) = (1220usize, 620usize); // not divisible by the board size
+        let (board_w, board_h) = (25usize, 25usize);
+        let mut frame = RecordingFrame { width, height, rects: Vec::new(), texts: Vec::new() };
+
+        for y in 0..board_h {
+            for x in 0..board_w {
+                draw_snake_square(&mut frame, (0, 255, 0), (x, y), (board_w, board_h));
+            }
+        }
+
+        // Every pixel of the frame must be covered exactly once: no gaps on
+        // any edge, no overlaps.
+        let mut covered = vec![false; width * height];
+        for &((tx, ty), (w, h)) in &frame.rects {
+            for py in ty..ty + h {
+                for px in tx..tx + w {
+                    assert!(!covered[py * width + px], "pixel ({px}, {py}) drawn twice");
+                    covered[py * width + px] = true;
+                }
+            }
+        }
+        assert!(covered.iter().all(|&c| c), "some pixels were never drawn");
+    }
+
+    #[test]
+    fn score_text_is_drawn_within_the_frame() {
+        let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+        game_with_menu.game_or_menu = GameOrMenu::InGame;
+        // Bevy's fixed frame size: the old hardcoded (500, 700) was below it.
+        let (width, height) = (1220usize, 620usize);
+        let mut frame = RecordingFrame { width, height, rects: Vec::new(), texts: Vec::new() };
+
+        game_with_menu.draw(&mut frame);
+
+        let score = frame
+            .texts
+            .iter()
+            .find(|(text, _, _)| text.starts_with("Your score"))
+            .expect("score text was not drawn");
+        assert!(
+            score.1 < width && score.2 < height,
+            "score at ({}, {}) is outside the {}x{} frame",
+            score.1,
+            score.2,
+            width,
+            height
+        );
     }
 }

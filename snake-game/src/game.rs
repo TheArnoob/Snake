@@ -123,11 +123,15 @@ impl SnakeGame {
     }
 
     pub fn is_over(&self) -> bool {
-        self.last_game_result == GameResult::GameOver
+        self.last_game_result.is_over()
+    }
+
+    pub fn is_won(&self) -> bool {
+        self.last_game_result.is_won()
     }
 
     pub fn update(&mut self, now: web_time::Instant) {
-        if self.last_game_result.is_over() {
+        if self.last_game_result.is_finished() {
             return;
         }
         self.now = now;
