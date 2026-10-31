@@ -118,8 +118,10 @@ impl SnakeGame {
         self.paused
     }
 
+    /// The number of foods eaten, derived from the snake's length:
+    /// it starts at 1 and grows by `growth_per_food` per food.
     pub fn score(&self) -> usize {
-        self.snake().len()
+        (self.snake().len() - 1) / self.snake_logic.growth_per_food
     }
 
     pub fn is_over(&self) -> bool {
