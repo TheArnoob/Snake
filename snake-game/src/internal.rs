@@ -30,23 +30,3 @@ impl GameResult {
         return matches!(self, GameResult::GameOver | GameResult::Won);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::GameResult;
-
-    #[test]
-    fn game_result_helpers() {
-        assert!(!GameResult::NoOp.is_over());
-        assert!(!GameResult::NoOp.is_won());
-        assert!(!GameResult::NoOp.is_finished());
-
-        assert!(GameResult::GameOver.is_over());
-        assert!(!GameResult::GameOver.is_won());
-        assert!(GameResult::GameOver.is_finished());
-
-        assert!(!GameResult::Won.is_over());
-        assert!(GameResult::Won.is_won());
-        assert!(GameResult::Won.is_finished());
-    }
-}

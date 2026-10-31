@@ -226,28 +226,3 @@ impl SelectedOption {
         }
     }
 }
-
-#[cfg(test)]
-mod test {
-    use crate::menu::SelectedOption;
-
-    #[test]
-    fn all() {
-        let mut option = SelectedOption::default();
-        assert_eq!(option, SelectedOption::NewGame);
-        option.next_selection();
-        assert_eq!(option, SelectedOption::Settings);
-        option.next_selection();
-        assert_eq!(option, SelectedOption::NewGame);
-        option.next_selection();
-        assert_eq!(option, SelectedOption::Settings);
-        option.previous_selection();
-        assert_eq!(option, SelectedOption::NewGame);
-        option.previous_selection();
-        assert_eq!(option, SelectedOption::Settings);
-        option.previous_selection();
-        assert_eq!(option, SelectedOption::NewGame);
-        option.previous_selection();
-        assert_eq!(option, SelectedOption::Settings);
-    }
-}

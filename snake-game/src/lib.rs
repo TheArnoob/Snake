@@ -5,6 +5,9 @@ mod menu;
 mod snakelogic;
 pub mod traits;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, Copy, PartialEq)]
 /// This enum gives the direction.
 pub enum Direction {

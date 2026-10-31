@@ -10,6 +10,9 @@ use snake_game::traits::DrawableOn;
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
 
+#[cfg(test)]
+mod tests;
+
 pub fn main() -> iced::Result {
     tracing_subscriber::fmt::init();
     iced::application("Snake by Arnold Afach", SnakeGUI::update, SnakeGUI::view)

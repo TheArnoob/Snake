@@ -10,6 +10,10 @@ use bevy::{
 };
 
 use snake_game::{game_with_menu::GameWithMenu, traits::DrawableOn};
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, bevy::prelude::Resource, Default)]
 struct GameWithMenuResource(GameWithMenu);
 
@@ -324,92 +328,5 @@ fn touches(touches: Res<Touches>) {
     }
     for finger in touches.iter_just_canceled() {
         println!("Touch with ID {} was canceled.", finger.id());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bevy::asset::AssetApp;
-
-    /// Old pattern: keep only an `AssetId`. Once no entity references the mesh,
-    /// bevy drops it and `get_strong_handle` fails — the game's panic.
-    #[test]
-    fn mesh_id_stale() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins);
-        app.add_plugins(AssetPlugin::default());
-        app.init_asset::<Mesh>();
-
-        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Rectangle::new(48., 24.));
-        let id = handle.id();
-        drop(handle); // no strong references left
-
-        app.update(); // track_assets processes the drop
-
-        assert!(app
-            .world_mut()
-            .resource_mut::<Assets<Mesh>>()
-            .get_strong_handle(id)
-            .is_none());
-    }
-
-    /// Alternating sizes reuse one entity with different meshes, so a size can be
-    /// unreferenced between frames. The old code panicked in `fill_rectangle`.
-    #[test]
-    fn rect_reuse() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins);
-        app.add_plugins(AssetPlugin::default());
-        app.init_asset::<Mesh>();
-        app.init_asset::<ColorMaterial>();
-        app.init_resource::<Entities>();
-        app.insert_resource(TestCounter(0));
-        app.add_systems(Update, draw_rect_test);
-
-        for _ in 0..6 {
-            app.update();
-        }
-
-        let entities = app.world().resource::<Entities>();
-        assert_eq!(entities.used_rects.len(), 1);
-    }
-
-    #[derive(Resource, Default)]
-    struct TestCounter(u32);
-
-    fn draw_rect_test(
-        commands: Commands,
-        meshes: ResMut<Assets<Mesh>>,
-        materials: ResMut<Assets<ColorMaterial>>,
-        mut entities: ResMut<Entities>,
-        mut counter: ResMut<TestCounter>,
-        rect_query: Query<
-            (
-                &mut Transform,
-                &mut Visibility,
-                &mut MeshMaterial2d<ColorMaterial>,
-                &mut Mesh2d,
-            ),
-            Without<Text2d>,
-        >,
-        text_query: Query<(&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d), Without<MeshMaterial2d<ColorMaterial>>>,
-    ) {
-        let mut buffer = Vec::new();
-        buffer.append(&mut entities.used_rects);
-        entities.unused_rects.append(&mut buffer);
-
-        let size = if counter.0 % 2 == 0 { (48usize, 24) } else { (49, 25) };
-        counter.0 += 1;
-
-        let mut frame = Frame {
-            commands,
-            meshes,
-            materials,
-            entities,
-            rect_query,
-            text_query,
-        };
-        frame.fill_rectangle(size, (0, 255, 0), (0, 0));
     }
 }
