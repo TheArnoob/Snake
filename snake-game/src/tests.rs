@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use web_time::{Duration, Instant};
+
 use crate::{
     Direction,
     game::GameDifficulty,
@@ -12,7 +14,7 @@ use crate::{
 
 ////////////////////////////////////////////////////////////// GameResult helpers
 #[test]
-fn game_result_helpers() {
+fn game_result() {
     assert!(!GameResult::NoOp.is_over());
     assert!(!GameResult::NoOp.is_won());
     assert!(!GameResult::NoOp.is_finished());
@@ -401,7 +403,7 @@ fn moving_into_tail() {
 
 ////////////////////////////////////////////////////////////// Win condition
 #[test]
-fn filling_the_board_is_a_win() {
+fn filling_wins() {
     // 5×5 board: the snake covers every cell except (0,0). The head at
     // (1,0) moves Left onto the food in (0,0) while growing, so after
     // this step the snake fills all 25 cells → Won.
@@ -698,19 +700,57 @@ fn down_test() {
 }
 #[test]
 fn enter_or_space_test() {
+    // In the main menu, both keys start a new game.
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InMainMenu);
-    game_with_menu.enter_or_space_pressed();
+    game_with_menu.space_pressed();
     assert_eq!(
         game_with_menu.menu.selected_option(),
         SelectedOption::NewGame as u8
     );
     assert_eq!(game_with_menu.game.is_paused(), false);
+    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InGame);
 
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    game_with_menu.enter_pressed();
+    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InGame);
+
+    // In an ongoing game both keys toggle pause.
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     game_with_menu.game_or_menu = GameOrMenu::InGame;
-    game_with_menu.enter_or_space_pressed();
-
+    game_with_menu.space_pressed();
     assert_eq!(game_with_menu.game.is_paused(), true);
+    game_with_menu.enter_pressed();
+    assert_eq!(game_with_menu.game.is_paused(), false);
+}
+
+/// Drives a fresh in-game snake into a wall until it is game over.
+fn drive_into_wall(game_with_menu: &mut GameWithMenu) {
+    game_with_menu.game_or_menu = GameOrMenu::InGame;
+    game_with_menu.game.change_direction(Direction::Right);
+    let start = Instant::now();
+    for i in 1..=30u64 {
+        game_with_menu.game.update(start + Duration::from_millis(200 * i));
+    }
+}
+
+#[test]
+fn finish_keys() {
+    // Space starts a new game and stays in-game.
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    drive_into_wall(&mut game_with_menu);
+    assert!(game_with_menu.game.is_over());
+    game_with_menu.space_pressed();
+    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InGame);
+    assert!(!game_with_menu.game.is_over());
+    assert_eq!(game_with_menu.game.score(), 0);
+
+    // Enter returns to the main menu instead.
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    drive_into_wall(&mut game_with_menu);
+    assert!(game_with_menu.game.is_over());
+    game_with_menu.enter_pressed();
+    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InMainMenu);
 }
 
 ////////////////////////////////////////////////////////////// Drawing helpers and frame tiling
@@ -719,7 +759,7 @@ struct RecordingFrame {
     width: usize,
     height: usize,
     rects: Vec<((usize, usize), (usize, usize))>,
-    texts: Vec<(String, usize, usize)>,
+    texts: Vec<(String, usize, usize, f32)>,
 }
 
 impl DrawableOn for RecordingFrame {
@@ -729,9 +769,9 @@ impl DrawableOn for RecordingFrame {
         _color_rgb: (u8, u8, u8),
         x: usize,
         y: usize,
-        _size: f32,
+        size: f32,
     ) {
-        self.texts.push((text.to_string(), x, y));
+        self.texts.push((text.to_string(), x, y, size));
     }
 
     fn height(&self) -> usize {
@@ -753,7 +793,7 @@ impl DrawableOn for RecordingFrame {
 }
 
 #[test]
-fn draw_snake_square_tiles_the_frame_exactly() {
+fn tiles_frame() {
     let (width, height) = (1220usize, 620usize); // not divisible by the board size
     let (board_w, board_h) = (25usize, 25usize);
     let mut frame = RecordingFrame { width, height, rects: Vec::new(), texts: Vec::new() };
@@ -779,7 +819,7 @@ fn draw_snake_square_tiles_the_frame_exactly() {
 }
 
 #[test]
-fn score_text_is_drawn_within_the_frame() {
+fn score_in_frame() {
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     game_with_menu.game_or_menu = GameOrMenu::InGame;
     // Bevy's fixed frame size: the old hardcoded (500, 700) was below it.
@@ -791,7 +831,7 @@ fn score_text_is_drawn_within_the_frame() {
     let score = frame
         .texts
         .iter()
-        .find(|(text, _, _)| text.starts_with("Your score"))
+        .find(|(text, _, _, _)| text.starts_with("Your score"))
         .expect("score text was not drawn");
     assert!(
         score.1 < width && score.2 < height,
@@ -801,4 +841,37 @@ fn score_text_is_drawn_within_the_frame() {
         width,
         height
     );
+}
+
+#[test]
+fn over_msg_fits() {
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    drive_into_wall(&mut game_with_menu);
+    assert!(game_with_menu.game.is_over());
+
+    // Bevy's fixed frame size.
+    let (width, height) = (1220usize, 620usize);
+    let mut frame = RecordingFrame { width, height, rects: Vec::new(), texts: Vec::new() };
+    game_with_menu.draw(&mut frame);
+
+    // The message is split into two lines, both at size 10 and inside the frame.
+    for prefix in [
+        "Game Over. Press space to start a new game",
+        "and enter to return to the menu. Your score:",
+    ] {
+        let line = frame
+            .texts
+            .iter()
+            .find(|(text, _, _, _)| text.starts_with(prefix))
+            .unwrap_or_else(|| panic!("line {:?} was not drawn", prefix));
+        assert_eq!(line.3, 10.0, "line {:?} is not size 10", line.0);
+        assert!(
+            line.1 < width && line.2 < height,
+            "line at ({}, {}) is outside the {}x{} frame",
+            line.1,
+            line.2,
+            width,
+            height
+        );
+    }
 }

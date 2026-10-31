@@ -50,7 +50,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            snake_space_pressed.run_if(input_just_pressed(KeyCode::Enter)),
+            snake_enter_pressed.run_if(input_just_pressed(KeyCode::Enter)),
         );
     load_internal_binary_asset!(
         app,
@@ -80,7 +80,11 @@ fn setup(mut commands: Commands) {
 }
 
 fn snake_space_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.enter_or_space_pressed();
+    game_with_menu.0.space_pressed();
+}
+
+fn snake_enter_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
+    game_with_menu.0.enter_pressed();
 }
 
 fn snake_left_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
@@ -172,7 +176,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
                 let text_entity = self.commands.spawn((
                     Text2d::new(text.to_string()),
                     text_font,
-                    Transform::from_xyz(0., 100., 0.),
+                    Transform::from_xyz(text_x, text_y, text_z),
                     Text2dShadow::default(),
                     text_color,
                 ));

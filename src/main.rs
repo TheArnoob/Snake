@@ -183,11 +183,13 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                         let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
                         game_with_menu.right_pressed();
                         (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::Space)
-                        || key == Key::Named(iced::keyboard::key::Named::Enter)
-                    {
+                    } else if key == Key::Named(iced::keyboard::key::Named::Space) {
                         let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.enter_or_space_pressed();
+                        game_with_menu.space_pressed();
+                        (Captured, Some(T::default()))
+                    } else if key == Key::Named(iced::keyboard::key::Named::Enter) {
+                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
+                        game_with_menu.enter_pressed();
                         (Captured, Some(T::default()))
                     } else {
                         // Escape is handled at the application level (closes the window).

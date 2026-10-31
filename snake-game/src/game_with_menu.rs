@@ -73,42 +73,52 @@ impl GameWithMenu {
             },
         }
     }
-    pub fn enter_or_space_pressed(&mut self) {
+    pub fn space_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => {
-                let difficulty = match self.menu.settings().difficulty() {
-                    Difficulty::Easy => GameDifficulty::Easy,
-                    Difficulty::Normal => GameDifficulty::Normal,
-                    Difficulty::Hard => GameDifficulty::Hard,
-                    Difficulty::Extreme => GameDifficulty::Extreme,
-                    Difficulty::Insane => GameDifficulty::Insane,
-                    Difficulty::VeryEasy => GameDifficulty::VeryEasy,
-                };
-
                 if self.game.is_over() || self.game.is_won() {
-                    self.game_or_menu = GameOrMenu::InMainMenu;
-                    self.game = SnakeGame::new(difficulty)
+                    // Space starts a new game at the selected difficulty.
+                    self.game = SnakeGame::new(self.menu_difficulty());
                 } else {
                     self.game.set_paused(!self.game.is_paused())
                 }
             }
-            GameOrMenu::InMainMenu => {
-                match self.menu.enter_or_space_pressed() {
-                    MenuAction::NoOp => (),
-                    MenuAction::NewGame => {
-                        let difficulty = match self.menu.settings().difficulty() {
-                            Difficulty::Easy => GameDifficulty::Easy,
-                            Difficulty::Normal => GameDifficulty::Normal,
-                            Difficulty::Hard => GameDifficulty::Hard,
-                            Difficulty::Extreme => GameDifficulty::Extreme,
-                            Difficulty::Insane => GameDifficulty::Insane,
-                            Difficulty::VeryEasy => GameDifficulty::VeryEasy,
-                        };
-                        self.game = SnakeGame::new(difficulty);
-                        self.game_or_menu = GameOrMenu::InGame;
-                    }
-                };
+            GameOrMenu::InMainMenu => self.handle_menu_action(),
+        }
+    }
+
+    pub fn enter_pressed(&mut self) {
+        match self.game_or_menu {
+            GameOrMenu::InGame => {
+                if self.game.is_over() || self.game.is_won() {
+                    // Enter returns to the main menu.
+                    self.game_or_menu = GameOrMenu::InMainMenu;
+                } else {
+                    self.game.set_paused(!self.game.is_paused())
+                }
             }
+            GameOrMenu::InMainMenu => self.handle_menu_action(),
+        }
+    }
+
+    fn handle_menu_action(&mut self) {
+        match self.menu.enter_or_space_pressed() {
+            MenuAction::NoOp => (),
+            MenuAction::NewGame => {
+                self.game = SnakeGame::new(self.menu_difficulty());
+                self.game_or_menu = GameOrMenu::InGame;
+            }
+        };
+    }
+
+    fn menu_difficulty(&self) -> GameDifficulty {
+        match self.menu.settings().difficulty() {
+            Difficulty::Easy => GameDifficulty::Easy,
+            Difficulty::Normal => GameDifficulty::Normal,
+            Difficulty::Hard => GameDifficulty::Hard,
+            Difficulty::Extreme => GameDifficulty::Extreme,
+            Difficulty::Insane => GameDifficulty::Insane,
+            Difficulty::VeryEasy => GameDifficulty::VeryEasy,
         }
     }
 
@@ -160,26 +170,42 @@ impl GameWithMenu {
                 );
 
                 if self.game.is_over() {
+                    // Two lines at a small size so the message fits on screen.
+                    frame.draw_text(
+                        "Game Over. Press space to start a new game",
+                        (255, 0, 0),
+                        frame.width() / 2,
+                        frame.height() / 2 - 15,
+                        10f32,
+                    );
                     frame.draw_text(
                         &format!(
-                            "Game Over. Press space to start a new game. Your score: {:?}",
+                            "and enter to return to the menu. Your score: {:?}",
                             self.game.score()
                         ),
                         (255, 0, 0),
                         frame.width() / 2,
                         frame.height() / 2,
-                        25f32,
+                        10f32,
                     );
                 } else if self.game.is_won() {
+                    // Two lines at a small size so the message fits on screen.
+                    frame.draw_text(
+                        "You win! Press space to start a new game",
+                        (0, 255, 0),
+                        frame.width() / 2,
+                        frame.height() / 2 - 15,
+                        10f32,
+                    );
                     frame.draw_text(
                         &format!(
-                            "You win! Press space to start a new game. Your score: {:?}",
+                            "and enter to return to the menu. Your score: {:?}",
                             self.game.score()
                         ),
                         (0, 255, 0),
                         frame.width() / 2,
                         frame.height() / 2,
-                        25f32,
+                        10f32,
                     );
                 }
             }

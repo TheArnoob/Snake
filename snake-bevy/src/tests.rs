@@ -83,3 +83,49 @@ fn rect_reuse() {
     let entities = app.world().resource::<Entities>();
     assert_eq!(entities.used_rects.len(), 1);
 }
+
+////////////////////////////////////////////////////////////// Text spawn position
+fn draw_text_once(
+    commands: Commands,
+    meshes: ResMut<Assets<Mesh>>,
+    materials: ResMut<Assets<ColorMaterial>>,
+    entities: ResMut<Entities>,
+    rect_query: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial2d<ColorMaterial>,
+            &mut Mesh2d,
+        ),
+        Without<Text2d>,
+    >,
+    text_query: Query<(&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d), Without<MeshMaterial2d<ColorMaterial>>>,
+) {
+    let mut frame = Frame { commands, meshes, materials, entities, rect_query, text_query };
+    frame.draw_text("hi", (0, 255, 0), 100, 50, 25.);
+}
+
+/// A newly spawned text entity must be at the requested position on its first frame.
+#[test]
+fn text_spawn_pos() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_plugins(AssetPlugin::default());
+    app.init_asset::<Mesh>();
+    app.init_asset::<ColorMaterial>();
+    app.init_resource::<Entities>();
+    app.add_systems(Update, draw_text_once);
+
+    app.update();
+
+    let mut query = app.world_mut().query::<(&Transform, &Text2d)>();
+    let (transform, text) = query
+        .iter(app.world())
+        .next()
+        .expect("text entity was not spawned");
+    assert_eq!(text.0, "hi");
+    assert_eq!(
+        transform.translation,
+        Vec3::new(100. - X_EXTENT / 2., -(50.) + Y_EXTENT / 2., 0.)
+    );
+}

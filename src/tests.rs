@@ -75,14 +75,14 @@ fn drawn_texts(gui: &SnakeGUI) -> Vec<(String, (u8, u8, u8))> {
 
 ////////////////////////////////////////////////////////////// Message default
 #[test]
-fn message_default_is_tick() {
+fn default_tick() {
     let message = Message::default();
     assert!(matches!(message, Message::Tick(_)));
 }
 
 ////////////////////////////////////////////////////////////// Close message
 #[test]
-fn close_message_does_not_panic() {
+fn close_no_panic() {
     let mut gui = SnakeGUI::default();
     // Must not call process::exit; it returns a graceful window-close task.
     let _task = SnakeGUI::update(&mut gui, Message::Close);
@@ -90,7 +90,7 @@ fn close_message_does_not_panic() {
 
 ////////////////////////////////////////////////////////////// Menu navigation
 #[test]
-fn menu_navigation_highlights_the_selected_option() {
+fn nav_highlight() {
     let gui = SnakeGUI::default();
 
     // "New Game" is the default selection (yellow), "Settings" unselected.
@@ -108,7 +108,7 @@ fn menu_navigation_highlights_the_selected_option() {
 
 ////////////////////////////////////////////////////////////// Enter starts a game
 #[test]
-fn enter_from_menu_starts_the_game() {
+fn enter_starts_game() {
     let gui = SnakeGUI::default();
 
     press_key(&gui, Key::Named(Named::Enter));
@@ -121,7 +121,7 @@ fn enter_from_menu_starts_the_game() {
 
 ////////////////////////////////////////////////////////////// Key capture status
 #[test]
-fn arrow_keys_captured_other_keys_ignored() {
+fn key_capture() {
     let gui = SnakeGUI::default();
 
     assert_eq!(
