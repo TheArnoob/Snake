@@ -119,6 +119,8 @@ impl GameWithMenu {
             Difficulty::Extreme => GameDifficulty::Extreme,
             Difficulty::Insane => GameDifficulty::Insane,
             Difficulty::VeryEasy => GameDifficulty::VeryEasy,
+            Difficulty::ExtremelyEasy => GameDifficulty::ExtremelyEasy,
+            Difficulty::Simple => GameDifficulty::Simple,
         }
     }
 

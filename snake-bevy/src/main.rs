@@ -116,7 +116,7 @@ struct Entities {
     used_text: Vec<Entity>,
 }
 
-struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j> {
+struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j, 'k> {
     commands: Commands<'a, 'b>,
     meshes: ResMut<'a, Assets<Mesh>>,
     materials: ResMut<'a, Assets<ColorMaterial>>,
@@ -140,12 +140,13 @@ struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j> {
             &'g mut Visibility,
             &'h mut TextColor,
             &'i mut Text2d,
+            &'k mut TextFont,
         ),
         Without<MeshMaterial2d<ColorMaterial>>,
     >,
 }
 
-impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
+impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
     fn draw_text(&mut self, text: &str, color_rgb: (u8, u8, u8), x: usize, y: usize, size: f32) {
         let text_x = (x as f32) - X_EXTENT / 2.;
         let text_y = -(y as f32) + Y_EXTENT / 2.;
@@ -159,12 +160,15 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
 
         match self.entities.unused_text.pop() {
             Some(t) => {
-                let (mut transform, mut vis, mut color, mut text_comp) =
+                let (mut transform, mut vis, mut color, mut text_comp, mut font) =
                     self.text_query.get_mut(t).expect("Cannot fail");
                 transform.translation = Vec3::new(text_x, text_y, text_z);
                 *vis = Visibility::Visible;
                 *color = text_color;
                 text_comp.0 = text.to_string();
+                // Font size is only set when spawning, so it must be updated
+                // here too: pooled entities get reused for texts of different sizes.
+                font.font_size = size / 1.2;
                 self.entities.used_text.push(t);
             }
             None => {
@@ -187,7 +191,7 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
         //   Going over all leftover text and then doing the following:
         self.entities.unused_text.iter().for_each(|entity| {
             //   Destructuring queries entity
-            let (_transform, mut vis, _, _text) =
+            let (_transform, mut vis, _, _, _) =
                 self.text_query.get_mut(*entity).expect("Cannot fail");
             //   Changing their visibility to invisible
             *vis = Visibility::Hidden;
@@ -213,19 +217,19 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
         let rect_y = -(top_left.1 as f32) - (size.1 as f32) / 2. + Y_EXTENT / 2.;
         let rect_z = 0.;
         //   Keep strong handles in the pool so bevy never drops these assets.
-        let color_material_handle = (*self.entities.materials.entry(color_rgb).or_insert_with(
-            || {
+        let color_material_handle =
+            (*self.entities.materials.entry(color_rgb).or_insert_with(|| {
                 self.materials.add(Color::linear_rgb(
                     color_rgb.0 as f32 / 255.,
                     color_rgb.1 as f32 / 255.,
                     color_rgb.2 as f32 / 255.,
                 ))
-            },
-        ))
-        .clone();
+            }))
+            .clone();
 
         let rectangle = (*self.entities.mesh_map.entry(size).or_insert_with(|| {
-            self.meshes.add(Rectangle::new(size.0 as f32, size.1 as f32))
+            self.meshes
+                .add(Rectangle::new(size.0 as f32, size.1 as f32))
         }))
         .clone();
 
@@ -286,7 +290,13 @@ fn draw_frame(
         Without<Text2d>,
     >,
     text_query: Query<
-        (&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d),
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut TextColor,
+            &mut Text2d,
+            &mut TextFont,
+        ),
         Without<MeshMaterial2d<ColorMaterial>>,
     >,
 ) {

@@ -187,6 +187,8 @@ pub enum Difficulty {
     Hard,
     Extreme,
     Insane,
+    ExtremelyEasy,
+    Simple,
 }
 
 impl Difficulty {

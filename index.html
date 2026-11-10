@@ -1,0 +1,58 @@
+<html lang="en">
+
+<head>
+
+  <script type="module">
+    import init, * as bindings from '/snake-bevy-ffe796c1d5df59ec.js';
+    const wasm = await init({ module_or_path: '/snake-bevy-ffe796c1d5df59ec_bg.wasm' });
+
+
+    window.wasmBindings = bindings;
+
+
+    dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm } }));
+
+  </script>
+  <meta charset="UTF-8" />
+
+<body>
+<script type="module">
+import init, * as bindings from '/snake-301462407cef846e.js';
+const wasm = await init({ module_or_path: '/snake-301462407cef846e_bg.wasm' });
+
+
+window.wasmBindings = bindings;
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script></body>
+<style>
+  body {
+    background: linear-gradient(90deg,
+        white 0%,
+        white 49%,
+        black 49%,
+        black 51%,
+        white 51%,
+        white 100%) repeat;
+    background-size: 20px 20px;
+  }
+
+  canvas {
+    background-color: rgb(0, 0, 0);
+  }
+</style>
+<title>Snake Game</title>
+<link rel="modulepreload" href="/snake-bevy-ffe796c1d5df59ec.js" crossorigin="anonymous"
+  integrity="sha384-9X+lHzrnrjBwLxbIAwo03he1huH1uhL9DIgf39kImEeF3ElfM7T0uxmDe7zTGM7s">
+<link rel="preload" href="/snake-bevy-ffe796c1d5df59ec_bg.wasm" crossorigin="anonymous"
+  integrity="sha384-xdxII1aiJAdvNtTN7xwP1wTCN8N/efC40V4EgeCK15toD1EcGy+X2GP7jbcRdfVU" as="fetch"
+  type="application/wasm">
+<link rel="modulepreload" href="/snake-301462407cef846e.js" crossorigin="anonymous" integrity="sha384-swtFc3M+NekxLUbS+CsJjnLlGzTsFLhScYWgxrmBLgd9+dsvpi+nl/yOwMyy2Xnh"><link rel="preload" href="/snake-301462407cef846e_bg.wasm" crossorigin="anonymous" integrity="sha384-JLlorVZxLvnb9KrDkBglAoGMS8gtP85bI9UHHj3oyX+Eoq4UR1sTgOSf/INoFiqH" as="fetch" type="application/wasm"></head>
+<script type="module">
+  import init from './target/wasm_example.js'
+  init()
+</script>
+
+</html>

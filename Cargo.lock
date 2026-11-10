@@ -5003,7 +5003,6 @@ name = "snake"
 version = "1.0.0"
 dependencies = [
  "iced",
- "snake-bevy",
  "snake-game",
  "tracing-subscriber",
  "web-time",
@@ -5022,6 +5021,7 @@ dependencies = [
 name = "snake-game"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "rand 0.9.2",
  "strum",
  "web-time",

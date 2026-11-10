@@ -43,7 +43,14 @@ fn draw_rect_test(
         ),
         Without<Text2d>,
     >,
-    text_query: Query<(&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d), Without<MeshMaterial2d<ColorMaterial>>>,
+    text_query: Query<(
+        &mut Transform,
+        &mut Visibility,
+        &mut TextColor,
+        &mut Text2d,
+        &mut TextFont,
+    ),
+    Without<MeshMaterial2d<ColorMaterial>>>,
 ) {
     let mut buffer = Vec::new();
     buffer.append(&mut entities.used_rects);
@@ -99,7 +106,14 @@ fn draw_text_once(
         ),
         Without<Text2d>,
     >,
-    text_query: Query<(&mut Transform, &mut Visibility, &mut TextColor, &mut Text2d), Without<MeshMaterial2d<ColorMaterial>>>,
+    text_query: Query<(
+        &mut Transform,
+        &mut Visibility,
+        &mut TextColor,
+        &mut Text2d,
+        &mut TextFont,
+    ),
+    Without<MeshMaterial2d<ColorMaterial>>>,
 ) {
     let mut frame = Frame { commands, meshes, materials, entities, rect_query, text_query };
     frame.draw_text("hi", (0, 255, 0), 100, 50, 25.);
@@ -128,4 +142,76 @@ fn text_spawn_pos() {
         transform.translation,
         Vec3::new(100. - X_EXTENT / 2., -(50.) + Y_EXTENT / 2., 0.)
     );
+}
+
+////////////////////////////////////////////////////////////// Text reuse size
+#[derive(Resource)]
+struct DrawArgs {
+    text: String,
+    size: f32,
+}
+
+fn draw_one(
+    args: Res<DrawArgs>,
+    commands: Commands,
+    meshes: ResMut<Assets<Mesh>>,
+    materials: ResMut<Assets<ColorMaterial>>,
+    mut entities: ResMut<Entities>,
+    rect_query: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial2d<ColorMaterial>,
+            &mut Mesh2d,
+        ),
+        Without<Text2d>,
+    >,
+    text_query: Query<(
+        &mut Transform,
+        &mut Visibility,
+        &mut TextColor,
+        &mut Text2d,
+        &mut TextFont,
+    ),
+    Without<MeshMaterial2d<ColorMaterial>>>,
+) {
+    // Same recycling as `draw_frame`: everything used last frame is available again.
+    let mut buffer = Vec::new();
+    buffer.append(&mut entities.used_text);
+    entities.unused_text.append(&mut buffer);
+
+    let mut frame = Frame { commands, meshes, materials, entities, rect_query, text_query };
+    frame.draw_text(&args.text, (0, 255, 0), 10, 10, args.size);
+}
+
+/// A reused pooled text entity must pick up the new font size.
+#[test]
+fn text_reuse_size() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_plugins(AssetPlugin::default());
+    app.init_asset::<Mesh>();
+    app.init_asset::<ColorMaterial>();
+    app.init_resource::<Entities>();
+    app.insert_resource(DrawArgs { text: "aa".into(), size: 25. });
+    app.add_systems(Update, draw_one);
+
+    // First frame spawns the entity at size 25 / 1.2.
+    app.update();
+
+    // Second frame reuses it with a different size.
+    {
+        let mut args = app.world_mut().resource_mut::<DrawArgs>();
+        args.text = "bb".into();
+        args.size = 10.;
+    }
+    app.update();
+
+    let mut query = app.world_mut().query::<(&Text2d, &TextFont)>();
+    // The pooled entity is reused, not a new one spawned.
+    let count = query.iter(app.world()).count();
+    assert_eq!(count, 1);
+    let (text, font) = query.iter(app.world()).next().expect("no text entity");
+    assert_eq!(text.0, "bb");
+    assert_eq!(font.font_size, 10. / 1.2);
 }
