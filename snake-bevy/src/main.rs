@@ -4,7 +4,12 @@ use std::collections::BTreeMap;
 use bevy::{
     asset::load_internal_binary_asset,
     camera::{OrthographicProjection, Projection, ScalingMode},
-    input::common_conditions::input_just_pressed,
+    ecs::message::MessageReader,
+    input::{
+        ButtonState,
+        common_conditions::input_just_pressed,
+        keyboard::{Key, KeyboardInput},
+    },
     prelude::*,
     sprite::Text2dShadow,
 };
@@ -14,7 +19,8 @@ use snake_game::{game_with_menu::GameWithMenu, traits::DrawableOn};
 #[cfg(test)]
 mod tests;
 
-#[derive(Debug, bevy::prelude::Resource, Default)]
+// No `Debug` derive: the storage backend inside is a trait object.
+#[derive(bevy::prelude::Resource, Default)]
 struct GameWithMenuResource(GameWithMenu);
 
 fn main() {
@@ -25,13 +31,12 @@ fn main() {
 
     app.init_resource::<Entities>();
 
-    app.add_systems(Startup, setup)
+    app.add_systems(Startup, (setup, attach_storage))
         .add_systems(
             Update,
             snake_space_pressed.run_if(input_just_pressed(KeyCode::Space)),
         )
         .add_systems(Update, (update_time, draw_frame).chain())
-        .add_systems(Update, touches)
         .add_systems(
             Update,
             snake_left_pressed.run_if(input_just_pressed(KeyCode::ArrowLeft)),
@@ -51,7 +56,12 @@ fn main() {
         .add_systems(
             Update,
             snake_enter_pressed.run_if(input_just_pressed(KeyCode::Enter)),
-        );
+        )
+        .add_systems(
+            Update,
+            snake_escape_pressed.run_if(input_just_pressed(KeyCode::Escape)),
+        )
+        .add_systems(Update, snake_text_input);
     load_internal_binary_asset!(
         app,
         Handle::default(),
@@ -63,7 +73,20 @@ fn main() {
 }
 
 const X_EXTENT: f32 = 1220.;
-const Y_EXTENT: f32 = 620.;
+const Y_EXTENT: f32 = 610.;
+
+/// Attaches the save/load backend once at startup. Native builds save to
+/// files next to the executable; wasm builds use browser download/upload.
+fn attach_storage(mut game_with_menu: ResMut<GameWithMenuResource>) {
+    #[cfg(not(target_family = "wasm"))]
+    game_with_menu
+        .0
+        .attach_storage(Box::new(snake_game::save::FileStorage::new()));
+    #[cfg(target_family = "wasm")]
+    game_with_menu
+        .0
+        .attach_storage(Box::new(snake_game::save::BrowserStorage::default()));
+}
 
 fn setup(mut commands: Commands) {
     // The board is drawn in a fixed X_EXTENT × Y_EXTENT world region centered
@@ -103,6 +126,37 @@ fn snake_down_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
     game_with_menu.0.down_pressed();
 }
 
+/// Esc cancels an open name prompt (bevy has no other use for Escape).
+fn snake_escape_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
+    let _ = game_with_menu.0.escape_pressed();
+}
+
+/// Feeds typed characters into the save-name prompt. GameWithMenu ignores
+/// characters when no prompt is open, so this can run every frame.
+fn snake_text_input(
+    mut events: MessageReader<KeyboardInput>,
+    mut game_with_menu: ResMut<GameWithMenuResource>,
+) {
+    for event in events.read() {
+        if event.state != ButtonState::Pressed || event.repeat {
+            continue;
+        }
+        match &event.logical_key {
+            // Layout-aware typed character (e.g. "a", "7", "_"). The prompt
+            // itself filters out anything outside the save-name alphabet.
+            Key::Character(text) => {
+                if let Some(c) = text.chars().next() {
+                    game_with_menu.0.input_char(c);
+                }
+            }
+            _ if event.key_code == KeyCode::Backspace => {
+                game_with_menu.0.backspace_pressed();
+            }
+            _ => (),
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 struct Entities {
     used_rects: Vec<Entity>,
@@ -115,6 +169,22 @@ struct Entities {
     unused_text: Vec<Entity>,
     used_text: Vec<Entity>,
 }
+
+// Each reference keeps its own lifetime parameter: bevy's system
+// registration requires every elided lifetime in a system signature to stay
+// distinct, so the queries below cannot share lifetimes with `commands`.
+type TextQuery<'q, 's, 't, 'u, 'v, 'w, 'x> = Query<
+    'q,
+    's,
+    (
+        &'t mut Transform,
+        &'u mut Visibility,
+        &'v mut TextColor,
+        &'w mut Text2d,
+        &'x mut TextFont,
+    ),
+    Without<MeshMaterial2d<ColorMaterial>>,
+>;
 
 struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j, 'k> {
     commands: Commands<'a, 'b>,
@@ -132,18 +202,7 @@ struct Frame<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i, 'j, 'k> {
         ),
         Without<Text2d>,
     >,
-    text_query: Query<
-        'a,
-        'b,
-        (
-            &'f mut Transform,
-            &'g mut Visibility,
-            &'h mut TextColor,
-            &'i mut Text2d,
-            &'k mut TextFont,
-        ),
-        Without<MeshMaterial2d<ColorMaterial>>,
-    >,
+    text_query: TextQuery<'a, 'b, 'f, 'g, 'h, 'i, 'k>,
 }
 
 impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
@@ -289,16 +348,7 @@ fn draw_frame(
         ),
         Without<Text2d>,
     >,
-    text_query: Query<
-        (
-            &mut Transform,
-            &mut Visibility,
-            &mut TextColor,
-            &mut Text2d,
-            &mut TextFont,
-        ),
-        Without<MeshMaterial2d<ColorMaterial>>,
-    >,
+    text_query: TextQuery<'_, '_, '_, '_, '_, '_, '_>,
 ) {
     //   Adding all used rectangles to the unused ones.
     {
@@ -320,27 +370,4 @@ fn draw_frame(
         text_query,
     };
     game_with_menu.0.draw(&mut frame);
-}
-
-fn touches(touches: Res<Touches>) {
-    for finger in touches.iter() {
-        if touches.just_pressed(finger.id()) {
-            println!("A new touch with ID {} just began.", finger.id());
-        }
-        println!(
-            "Finger {} is at position ({},{}), started from ({},{}).",
-            finger.id(),
-            finger.position().x,
-            finger.position().y,
-            finger.start_position().x,
-            finger.start_position().y,
-        );
-    }
-
-    for finger in touches.iter_just_released() {
-        println!("Touch with ID {} just ended.", finger.id());
-    }
-    for finger in touches.iter_just_canceled() {
-        println!("Touch with ID {} was canceled.", finger.id());
-    }
 }

@@ -10,17 +10,17 @@ const DEFAULT_GROWTH: usize = 4;
 /// The overall Snake Game State.
 pub struct SnakeLogic {
     /// **This is a vector showing all the squares where the snake is.**
-    pub(crate) position_snake: VecDeque<(usize, usize)>,
-    pub(crate) position_food: (usize, usize),
-    pub(crate) direction: Direction,
+    position_snake: VecDeque<(usize, usize)>,
+    position_food: (usize, usize),
+    direction: Direction,
     height: usize,
     width: usize,
     /// The amount of growth squares missing to be covered before you move normally.
-    pub(crate) amount_of_growth: usize,
-    pub(crate) growth_per_food: usize,
+    amount_of_growth: usize,
+    growth_per_food: usize,
     /// **A boolean that indicates whether you can change direction or not.
     /// After you change direction, it is false. Default is true**
-    pub(crate) can_change_direction: bool,
+    can_change_direction: bool,
 }
 
 impl SnakeLogic {
@@ -110,7 +110,9 @@ impl SnakeLogic {
         self.can_change_direction = false;
     }
 
-    pub(crate) fn new_head(&self) -> Option<(usize, usize)> {
+    /// The cell the head would move into on the next step, or `None` when
+    /// that cell is off the board.
+    pub fn new_head(&self) -> Option<(usize, usize)> {
         let head = *self.position_snake.back().unwrap();
         let new_head = match self.direction {
             Direction::Up => (head.0, head.1.checked_sub(1)?),
@@ -169,6 +171,25 @@ impl SnakeLogic {
         self.abstract_next_step()
     }
 
+    /// Restores a previously saved state (see `save::SavedGame`). The caller
+    /// is responsible for validating the state against this board first.
+    pub fn restore(
+        &mut self,
+        snake: Vec<(usize, usize)>,
+        food: (usize, usize),
+        direction: Direction,
+        growth_pending: usize,
+        growth_per_food: usize,
+    ) {
+        self.position_snake = snake.into();
+        self.position_food = food;
+        self.direction = direction;
+        self.amount_of_growth = growth_pending;
+        self.growth_per_food = growth_per_food;
+        // A restored game may be steered immediately.
+        self.can_change_direction = true;
+    }
+
     pub fn snake(&self) -> &VecDeque<(usize, usize)> {
         &self.position_snake
     }
@@ -184,10 +205,20 @@ impl SnakeLogic {
         self.width
     }
 
-    #[allow(dead_code)]
     pub fn direction(&self) -> Direction {
         self.direction
     }
+
+    /// Growth squares still to be applied after the next move.
+    pub fn amount_of_growth(&self) -> usize {
+        self.amount_of_growth
+    }
+
+    /// Squares added per food eaten.
+    pub fn growth_per_food(&self) -> usize {
+        self.growth_per_food
+    }
+
 
     fn random_square(width: usize, height: usize) -> (usize, usize) {
         let square_x = rand::rng().random_range(0..width);
@@ -201,7 +232,7 @@ impl SnakeLogic {
     }
 
     /// **This generates the food in a random place.**
-    pub(crate) fn generate_food(&self) -> (usize, usize) {
+    pub fn generate_food(&self) -> (usize, usize) {
         Self::generate_food_inner(self.width, self.height, self.snake())
     }
 
@@ -219,5 +250,38 @@ impl SnakeLogic {
                 return (food_x, food_y);
             }
         }
+    }
+}
+
+// Test-only seams: the tests live in a separate module and cannot touch the
+// private fields directly. These methods exist only in test builds.
+#[cfg(test)]
+impl SnakeLogic {
+    /// Whether a direction change is allowed before the next step.
+    pub fn can_change_direction(&self) -> bool {
+        self.can_change_direction
+    }
+
+    pub fn set_position_snake(
+        &mut self,
+        snake: impl IntoIterator<Item = (usize, usize)>,
+    ) {
+        self.position_snake = snake.into_iter().collect();
+    }
+
+    pub fn set_position_food(&mut self, food: (usize, usize)) {
+        self.position_food = food;
+    }
+
+    pub fn set_direction(&mut self, direction: Direction) {
+        self.direction = direction;
+    }
+
+    pub fn set_amount_of_growth(&mut self, growth: usize) {
+        self.amount_of_growth = growth;
+    }
+
+    pub fn set_growth_per_food(&mut self, growth_per_food: usize) {
+        self.growth_per_food = growth_per_food;
     }
 }

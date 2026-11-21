@@ -1,6 +1,6 @@
 use strum::{EnumCount, EnumIter, FromRepr, IntoEnumIterator};
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub enum MenuType {
     #[default]
     MainMenu,

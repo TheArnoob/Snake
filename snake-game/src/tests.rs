@@ -5,7 +5,7 @@ use web_time::{Duration, Instant};
 use crate::{
     Direction,
     game::GameDifficulty,
-    game_with_menu::{draw_snake_square, GameOrMenu, GameWithMenu},
+    game_with_menu::{GameOrMenu, GameWithMenu, draw_snake_square},
     internal::GameResult,
     menu::SelectedOption,
     snakelogic::SnakeLogic,
@@ -33,40 +33,40 @@ fn game_result() {
 fn next_step_many_steps() {
     {
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.growth_per_food = 2;
-        logic.direction = Direction::Right;
-        logic.position_snake = vec![(0, 0)].into();
-        logic.position_food = (24, 24);
+        logic.set_growth_per_food(2);
+        logic.set_direction(Direction::Right);
+        logic.set_position_snake(vec![(0, 0)]);
+        logic.set_position_food((24, 24));
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(1usize, 0usize)]);
-        logic.position_snake = vec![(0, 0)].into();
-        logic.position_food = (1, 0);
+        logic.set_position_snake(vec![(0, 0)]);
+        logic.set_position_food((1, 0));
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(1usize, 0usize)]);
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(1, 0), (2, 0)]);
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(1, 0), (2, 0), (3, 0)]);
-        logic.position_food = (24, 24);
-        logic.position_snake = [(1, 0), (2, 0), (3, 0)].into();
+        logic.set_position_food((24, 24));
+        logic.set_position_snake([(1, 0), (2, 0), (3, 0)]);
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.growth_per_food = 2;
-        logic.direction = Direction::Right;
-        logic.position_snake = [(1, 0), (2, 0), (3, 0)].into();
+        logic.set_growth_per_food(2);
+        logic.set_direction(Direction::Right);
+        logic.set_position_snake([(1, 0), (2, 0), (3, 0)]);
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(2, 0), (3, 0), (4, 0)])
     }
     {
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.growth_per_food = 2;
+        logic.set_growth_per_food(2);
 
-        logic.direction = Direction::Left;
-        logic.position_snake = vec![(24, 24)].into();
-        logic.position_food = (23, 24);
+        logic.set_direction(Direction::Left);
+        logic.set_position_snake(vec![(24, 24)]);
+        logic.set_position_food((23, 24));
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(23, 24)]);
-        logic.position_snake = vec![(24, 24)].into();
-        logic.position_food = (0, 0);
+        logic.set_position_snake(vec![(24, 24)]);
+        logic.set_position_food((0, 0));
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(24, 24), (23, 24)]);
 
@@ -74,7 +74,7 @@ fn next_step_many_steps() {
         assert_eq!(*logic.snake(), [(24, 24), (23, 24), (22, 24)]);
 
         assert!(!logic.next_step().is_over());
-        assert_eq!(logic.amount_of_growth, 0);
+        assert_eq!(logic.amount_of_growth(), 0);
         assert_eq!(*logic.snake(), [(23, 24), (22, 24), (21, 24)]);
         assert!(!logic.next_step().is_over());
 
@@ -83,23 +83,23 @@ fn next_step_many_steps() {
     {
         {
             let mut logic = SnakeLogic::new(25, 25).unwrap();
-            logic.growth_per_food = 2;
+            logic.set_growth_per_food(2);
 
-            logic.direction = Direction::Down;
-            logic.position_snake = vec![(0, 0)].into();
+            logic.set_direction(Direction::Down);
+            logic.set_position_snake(vec![(0, 0)]);
             assert!(!logic.next_step().is_over());
             assert_eq!(*logic.snake(), [(0, 1)]);
         }
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.position_food = (24, 24);
-        logic.direction = Direction::Down;
-        logic.position_snake = vec![(0, 0)].into();
+        logic.set_position_food((24, 24));
+        logic.set_direction(Direction::Down);
+        logic.set_position_snake(vec![(0, 0)]);
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(0usize, 1usize)]);
         assert!(!logic.next_step().is_over());
 
         assert_eq!(*logic.snake(), [(0, 2)]);
-        logic.position_food = (0, 3);
+        logic.set_position_food((0, 3));
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(0, 3)]);
 
@@ -111,33 +111,33 @@ fn next_step_many_steps() {
     }
 
     let mut logic = SnakeLogic::new(25, 25).unwrap();
-    logic.growth_per_food = 2;
+    logic.set_growth_per_food(2);
 
-    logic.direction = Direction::Up;
-    logic.position_snake = vec![(24, 24)].into();
-    logic.position_food = (0, 0);
-
-    assert!(!logic.next_step().is_over());
-    assert_eq!(*logic.snake(), [(24, 23)]);
-    logic.position_snake = vec![(24, 24)].into();
-    logic.position_food = (0, 0);
+    logic.set_direction(Direction::Up);
+    logic.set_position_snake(vec![(24, 24)]);
+    logic.set_position_food((0, 0));
 
     assert!(!logic.next_step().is_over());
     assert_eq!(*logic.snake(), [(24, 23)]);
-    logic.position_food = (24, 22);
+    logic.set_position_snake(vec![(24, 24)]);
+    logic.set_position_food((0, 0));
+
+    assert!(!logic.next_step().is_over());
+    assert_eq!(*logic.snake(), [(24, 23)]);
+    logic.set_position_food((24, 22));
 
     assert!(!logic.next_step().is_over());
     assert_eq!(*logic.snake(), [(24, 22)]);
-    logic.position_food = (0, 0);
+    logic.set_position_food((0, 0));
 
     assert!(!logic.next_step().is_over());
     assert_eq!(*logic.snake(), [(24, 22), (24, 21)]);
 
-    logic.position_food = (0, 0);
+    logic.set_position_food((0, 0));
 
     assert!(!logic.next_step().is_over());
     assert_eq!(*logic.snake(), [(24, 22), (24, 21), (24, 20)]);
-    logic.position_food = (0, 0);
+    logic.set_position_food((0, 0));
 
     assert!(!logic.next_step().is_over());
     assert_eq!(*logic.snake(), [(24, 21), (24, 20), (24, 19)])
@@ -147,10 +147,10 @@ fn next_step_many_steps() {
 fn next_step_right() {
     {
         let mut logic = SnakeLogic::new(10, 10).unwrap();
-        logic.growth_per_food = 1;
-        logic.position_snake = vec![(2, 0), (1, 0), (0, 0), (0, 1)].into();
-        logic.position_food = (1, 1);
-        logic.direction = Direction::Right;
+        logic.set_growth_per_food(1);
+        logic.set_position_snake(vec![(2, 0), (1, 0), (0, 0), (0, 1)]);
+        logic.set_position_food((1, 1));
+        logic.set_direction(Direction::Right);
         assert_eq!(logic.next_step(), GameResult::NoOp);
         assert_eq!(logic.direction(), Direction::Right);
         let x: VecDeque<(usize, usize)> = vec![(1, 0), (0, 0), (0, 1), (1, 1)].into();
@@ -158,13 +158,13 @@ fn next_step_right() {
     }
     {
         let mut logic = SnakeLogic::new(10, 10).unwrap();
-        logic.position_snake = vec![(2, 3), (2, 2), (2, 1), (2, 0)].into();
-        logic.growth_per_food = 1;
+        logic.set_position_snake(vec![(2, 3), (2, 2), (2, 1), (2, 0)]);
+        logic.set_growth_per_food(1);
 
         assert_eq!(logic.height(), 10);
         assert_eq!(logic.width(), 10);
         assert_eq!(logic.direction(), Direction::None);
-        logic.direction = Direction::Right;
+        logic.set_direction(Direction::Right);
 
         let next = logic.next_step();
         assert!(!next.is_over());
@@ -176,20 +176,20 @@ fn next_step_right() {
     {
         // Initial snake state.
         let mut logic = SnakeLogic::new(10, 10).unwrap();
-        logic.position_snake = vec![(2, 2), (2, 1), (2, 0), (3, 0)].into();
-        logic.growth_per_food = 1;
+        logic.set_position_snake(vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
+        logic.set_growth_per_food(1);
 
         assert_eq!(*logic.snake(), vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
 
         // Snake hits wall.
-        logic.position_snake = vec![(1, 3), (1, 2), (1, 1), (10, 10)].into();
-        logic.direction = Direction::Right;
+        logic.set_position_snake(vec![(1, 3), (1, 2), (1, 1), (10, 10)]);
+        logic.set_direction(Direction::Right);
 
         assert!(logic.next_step().is_over());
 
         // Chasing the tail: moving onto the cell the tail vacates this step is allowed.
-        logic.position_snake = vec![(2, 3), (2, 2), (1, 2), (1, 3)].into();
-        logic.direction = Direction::Right;
+        logic.set_position_snake(vec![(2, 3), (2, 2), (1, 2), (1, 3)]);
+        logic.set_direction(Direction::Right);
 
         assert!(!logic.next_step().is_over());
         assert_eq!(
@@ -198,8 +198,8 @@ fn next_step_right() {
         );
 
         // Normal.
-        logic.position_snake = vec![(2, 0), (2, 1), (3, 1), (3, 0)].into();
-        logic.direction = Direction::Right;
+        logic.set_position_snake(vec![(2, 0), (2, 1), (3, 1), (3, 0)]);
+        logic.set_direction(Direction::Right);
         assert!(!logic.next_step().is_over())
     }
 }
@@ -208,11 +208,11 @@ fn next_step_right() {
 fn next_step_up() {
     {
         let mut logic = SnakeLogic::new(10, 10).unwrap();
-        logic.position_snake = vec![(0, 2), (1, 2), (2, 2), (2, 1)].into();
-        logic.position_food = (2, 0);
-        logic.growth_per_food = 1;
+        logic.set_position_snake(vec![(0, 2), (1, 2), (2, 2), (2, 1)]);
+        logic.set_position_food((2, 0));
+        logic.set_growth_per_food(1);
 
-        logic.direction = Direction::Up;
+        logic.set_direction(Direction::Up);
         let next = logic.next_step();
         assert_eq!(logic.direction(), Direction::Up);
         assert!(!next.is_over());
@@ -220,37 +220,37 @@ fn next_step_up() {
     }
     {
         let mut logic = SnakeLogic::new(10, 10).unwrap();
-        logic.position_snake = vec![(2, 3), (2, 2), (2, 1), (2, 0)].into();
-        logic.growth_per_food = 1;
+        logic.set_position_snake(vec![(2, 3), (2, 2), (2, 1), (2, 0)]);
+        logic.set_growth_per_food(1);
 
         assert_eq!(logic.height(), 10);
         assert_eq!(logic.width(), 10);
         assert_eq!(logic.direction(), Direction::None);
-        logic.direction = Direction::Up;
-        logic.position_snake = vec![(0, 0)].into();
+        logic.set_direction(Direction::Up);
+        logic.set_position_snake(vec![(0, 0)]);
         let next = logic.next_step();
         assert!(next.is_over());
     }
     {
         // Initial state.
         let mut logic = SnakeLogic::new(10, 10).unwrap();
-        logic.position_snake = vec![(2, 2), (2, 1), (2, 0), (3, 0)].into();
-        logic.growth_per_food = 1;
+        logic.set_position_snake(vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
+        logic.set_growth_per_food(1);
 
         assert_eq!(*logic.snake(), vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
         // snake hits wall
-        logic.position_snake = vec![(1, 3), (1, 2), (1, 1), (1, 0)].into();
-        logic.direction = Direction::Up;
+        logic.set_position_snake(vec![(1, 3), (1, 2), (1, 1), (1, 0)]);
+        logic.set_direction(Direction::Up);
 
         assert!(logic.next_step().is_over());
         // snake hits self.
-        logic.position_snake = vec![(2, 3), (2, 2), (1, 2), (1, 3)].into();
-        logic.direction = Direction::Up;
+        logic.set_position_snake(vec![(2, 3), (2, 2), (1, 2), (1, 3)]);
+        logic.set_direction(Direction::Up);
 
         assert!(logic.next_step().is_over());
         // Normal
-        logic.position_snake = vec![(0, 2), (1, 2), (2, 2), (2, 1)].into();
-        logic.direction = Direction::Up;
+        logic.set_position_snake(vec![(0, 2), (1, 2), (2, 2), (2, 1)]);
+        logic.set_direction(Direction::Up);
 
         assert!(!logic.next_step().is_over());
     }
@@ -260,29 +260,29 @@ fn next_step_up() {
 fn next_step_down() {
     {
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.position_snake = vec![(2, 0), (1, 0), (0, 0), (0, 1)].into();
-        logic.growth_per_food = 1;
+        logic.set_position_snake(vec![(2, 0), (1, 0), (0, 0), (0, 1)]);
+        logic.set_growth_per_food(1);
 
-        logic.direction = Direction::Down;
-        logic.position_food = (4, 1);
+        logic.set_direction(Direction::Down);
+        logic.set_position_food((4, 1));
         assert_eq!(logic.next_step(), GameResult::NoOp);
         assert_eq!(logic.direction(), Direction::Down);
         assert_eq!(*logic.snake(), [(1, 0), (0, 0), (0, 1), (0, 2)]);
-        logic.position_food = (4, 4);
-        logic.position_snake = [(0, 0), (0, 1), (0, 2), (0, 3)].into();
+        logic.set_position_food((4, 4));
+        logic.set_position_snake([(0, 0), (0, 1), (0, 2), (0, 3)]);
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), [(0, 1), (0, 2), (0, 3), (0, 4)])
     }
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.growth_per_food = 1;
+        logic.set_growth_per_food(1);
 
-        logic.position_snake = vec![(2, 3), (2, 2), (2, 1), (2, 0)].into();
+        logic.set_position_snake(vec![(2, 3), (2, 2), (2, 1), (2, 0)]);
 
         assert_eq!(logic.height(), 5);
         assert_eq!(logic.width(), 5);
         assert_eq!(logic.direction(), Direction::None);
-        logic.direction = Direction::Down;
+        logic.set_direction(Direction::Down);
 
         let next = logic.next_step();
         assert!(next.is_over());
@@ -290,20 +290,20 @@ fn next_step_down() {
     {
         // Initial snake state.
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.growth_per_food = 1;
+        logic.set_growth_per_food(1);
 
-        logic.position_snake = vec![(2, 2), (2, 1), (2, 0), (3, 0)].into();
+        logic.set_position_snake(vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
         assert_eq!(*logic.snake(), vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
 
         // Snake hits wall.
-        logic.position_snake = vec![(2, 5), (3, 5), (4, 5), (5, 5)].into();
-        logic.direction = Direction::Down;
+        logic.set_position_snake(vec![(2, 5), (3, 5), (4, 5), (5, 5)]);
+        logic.set_direction(Direction::Down);
 
         assert!(logic.next_step().is_over());
 
         // Chasing the tail: moving onto the cell the tail vacates this step is allowed.
-        logic.position_snake = vec![(1, 4), (2, 4), (2, 3), (1, 3)].into();
-        logic.direction = Direction::Down;
+        logic.set_position_snake(vec![(1, 4), (2, 4), (2, 3), (1, 3)]);
+        logic.set_direction(Direction::Down);
 
         assert!(!logic.next_step().is_over());
         assert_eq!(
@@ -312,8 +312,8 @@ fn next_step_down() {
         );
 
         // Normal
-        logic.position_snake = vec![(4, 0), (3, 0), (2, 0), (1, 0)].into();
-        logic.direction = Direction::Down;
+        logic.set_position_snake(vec![(4, 0), (3, 0), (2, 0), (1, 0)]);
+        logic.set_direction(Direction::Down);
 
         assert!(!logic.next_step().is_over());
     }
@@ -323,30 +323,30 @@ fn next_step_down() {
 fn next_step_left() {
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.growth_per_food = 1;
+        logic.set_growth_per_food(1);
 
-        logic.position_snake = vec![(3, 3), (3, 2), (3, 1), (2, 1)].into();
-        logic.direction = Direction::Left;
-        logic.position_food = (1, 1);
+        logic.set_position_snake(vec![(3, 3), (3, 2), (3, 1), (2, 1)]);
+        logic.set_direction(Direction::Left);
+        logic.set_position_food((1, 1));
         assert_eq!(logic.next_step(), GameResult::NoOp);
         assert_eq!(logic.direction(), Direction::Left);
         let x: VecDeque<(usize, usize)> = vec![(3, 2), (3, 1), (2, 1), (1, 1)].into();
         assert_eq!(*logic.snake(), x);
-        logic.position_food = (4, 3);
-        logic.direction = Direction::Left;
+        logic.set_position_food((4, 3));
+        logic.set_direction(Direction::Left);
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), vec![(3, 2), (3, 1), (2, 1), (1, 1), (0, 1)])
     }
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.growth_per_food = 1;
+        logic.set_growth_per_food(1);
 
-        logic.position_snake = vec![(3, 0), (2, 0), (1, 0), (0, 0)].into();
+        logic.set_position_snake(vec![(3, 0), (2, 0), (1, 0), (0, 0)]);
 
         assert_eq!(logic.height(), 5);
         assert_eq!(logic.width(), 5);
         assert_eq!(logic.direction(), Direction::None);
-        logic.direction = Direction::Left;
+        logic.set_direction(Direction::Left);
 
         let next = logic.next_step();
         assert!(next.is_over());
@@ -354,25 +354,25 @@ fn next_step_left() {
     {
         // Initial snake state.
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.growth_per_food = 1;
-        logic.position_snake = vec![(2, 2), (2, 1), (2, 0), (3, 0)].into();
+        logic.set_growth_per_food(1);
+        logic.set_position_snake(vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
         assert_eq!(*logic.snake(), vec![(2, 2), (2, 1), (2, 0), (3, 0)]);
 
         // Snake hits self.
-        logic.position_snake = vec![(2, 5), (3, 5), (4, 5), (5, 5)].into();
-        logic.direction = Direction::Left;
+        logic.set_position_snake(vec![(2, 5), (3, 5), (4, 5), (5, 5)]);
+        logic.set_direction(Direction::Left);
 
         assert!(logic.next_step().is_over());
 
         // Snake hits wall.
-        logic.position_snake = vec![(0, 3), (0, 2), (0, 1), (0, 0)].into();
-        logic.direction = Direction::Left;
+        logic.set_position_snake(vec![(0, 3), (0, 2), (0, 1), (0, 0)]);
+        logic.set_direction(Direction::Left);
 
         assert!(logic.next_step().is_over());
 
         // Normal
-        logic.position_snake = vec![(4, 1), (3, 1), (2, 1), (1, 1)].into();
-        logic.direction = Direction::Left;
+        logic.set_position_snake(vec![(4, 1), (3, 1), (2, 1), (1, 1)]);
+        logic.set_direction(Direction::Left);
 
         assert!(!logic.next_step().is_over());
         assert_eq!(*logic.snake(), vec![(3, 1), (2, 1), (1, 1), (0, 1)])
@@ -385,18 +385,21 @@ fn moving_into_tail() {
     // No pending growth: the tail vacates its cell this step, so chasing
     // your own tail is allowed.
     let mut logic = SnakeLogic::new(10, 10).unwrap();
-    logic.position_snake = vec![(2, 3), (2, 2), (1, 2), (1, 3)].into();
-    logic.direction = Direction::Right;
+    logic.set_position_snake(vec![(2, 3), (2, 2), (1, 2), (1, 3)]);
+    logic.set_direction(Direction::Right);
 
-    assert_eq!(logic.amount_of_growth, 0);
+    assert_eq!(logic.amount_of_growth(), 0);
     assert!(!logic.next_step().is_over());
-    assert_eq!(*logic.snake(), vec![(2usize, 2usize), (1, 2), (1, 3), (2, 3)]);
+    assert_eq!(
+        *logic.snake(),
+        vec![(2usize, 2usize), (1, 2), (1, 3), (2, 3)]
+    );
 
     // Pending growth: the tail stays put this step, so hitting it is game over.
     let mut logic = SnakeLogic::new(10, 10).unwrap();
-    logic.position_snake = vec![(2, 3), (2, 2), (1, 2), (1, 3)].into();
-    logic.amount_of_growth = 1;
-    logic.direction = Direction::Right;
+    logic.set_position_snake(vec![(2, 3), (2, 2), (1, 2), (1, 3)]);
+    logic.set_amount_of_growth(1);
+    logic.set_direction(Direction::Right);
 
     assert!(logic.next_step().is_over());
 }
@@ -413,10 +416,10 @@ fn filling_wins() {
         .filter(|c| *c != (0, 0) && *c != (1, 0))
         .collect();
     snake.push_back((1, 0)); // head is at the back of the deque
-    logic.position_snake = snake;
-    logic.position_food = (0, 0);
-    logic.amount_of_growth = 1;
-    logic.direction = Direction::Left;
+    logic.set_position_snake(snake);
+    logic.set_position_food((0, 0));
+    logic.set_amount_of_growth(1);
+    logic.set_direction(Direction::Left);
 
     let result = logic.next_step();
     assert!(result.is_won());
@@ -457,7 +460,7 @@ fn food_test() {
 fn change_direction() {
     // Initializing the logic state.
     let mut logic = SnakeLogic::new(25, 25).unwrap();
-    logic.growth_per_food = 1;
+    logic.set_growth_per_food(1);
 
     // Checking for initial stop.
     assert_eq!(logic.direction(), Direction::None);
@@ -466,16 +469,16 @@ fn change_direction() {
     // Checking this is valid
     assert_eq!(logic.direction(), Direction::Right);
     // Checking for lock
-    assert!(!logic.can_change_direction);
+    assert!(!logic.can_change_direction());
     // Changing in lock (should not work)
     logic.change_direction(Direction::Up);
     // Checking that lock had prevented change
     assert_eq!(logic.direction(), Direction::Right);
     // Using the GameResult (must_use) and freeing the lock
-    logic.position_snake = [(0, 0)].into();
+    logic.set_position_snake([(0, 0)]);
     assert!(!logic.next_step().is_over());
     // Checking that lock is removed
-    assert!(logic.can_change_direction);
+    assert!(logic.can_change_direction());
     // Doing an invalid move
     logic.change_direction(Direction::Left);
     // Checking you cannot go front then back
@@ -498,8 +501,8 @@ fn new_head() {
     {
         let mut logic = SnakeLogic::new(24, 24).unwrap();
         assert_eq!(logic.new_head(), (logic.snake().back()).copied());
-        logic.direction = Direction::Up;
-        logic.position_snake = vec![(1, 1)].into();
+        logic.set_direction(Direction::Up);
+        logic.set_position_snake(vec![(1, 1)]);
 
         assert_eq!(
             logic.new_head().unwrap(),
@@ -514,8 +517,8 @@ fn new_head() {
     //////////////////////////////////////////////////////////////////// Direction Right
     {
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.direction = Direction::Right;
-        logic.position_snake = vec![(1, 1)].into();
+        logic.set_direction(Direction::Right);
+        logic.set_position_snake(vec![(1, 1)]);
 
         assert_eq!(
             logic.new_head().unwrap(),
@@ -530,8 +533,8 @@ fn new_head() {
     //////////////////////////////////////////////////////////////////////////// Direction Left
     {
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.direction = Direction::Left;
-        logic.position_snake = vec![(1, 1)].into();
+        logic.set_direction(Direction::Left);
+        logic.set_position_snake(vec![(1, 1)]);
 
         assert_eq!(
             logic.new_head().unwrap(),
@@ -546,8 +549,8 @@ fn new_head() {
     ////////////////////////////////////////////////////////////////////////////////////////////////// Direction Down
     {
         let mut logic = SnakeLogic::new(25, 25).unwrap();
-        logic.direction = Direction::Down;
-        logic.position_snake = vec![(1, 1)].into();
+        logic.set_direction(Direction::Down);
+        logic.set_position_snake(vec![(1, 1)]);
 
         assert_eq!(
             logic.new_head().unwrap(),
@@ -566,9 +569,9 @@ fn new_head() {
 fn game_status() {
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.direction = Direction::Right;
-        logic.position_food = (4, 4);
-        logic.position_snake = vec![(0usize, 0usize)].into();
+        logic.set_direction(Direction::Right);
+        logic.set_position_food((4, 4));
+        logic.set_position_snake(vec![(0usize, 0usize)]);
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
@@ -577,9 +580,9 @@ fn game_status() {
     }
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.direction = Direction::Left;
-        logic.position_food = (1, 1);
-        logic.position_snake = vec![(4usize, 4usize)].into();
+        logic.set_direction(Direction::Left);
+        logic.set_position_food((1, 1));
+        logic.set_position_snake(vec![(4usize, 4usize)]);
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
@@ -588,9 +591,9 @@ fn game_status() {
     }
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.direction = Direction::Down;
-        logic.position_food = (4, 4);
-        logic.position_snake = vec![(0usize, 0usize)].into();
+        logic.set_direction(Direction::Down);
+        logic.set_position_food((4, 4));
+        logic.set_position_snake(vec![(0usize, 0usize)]);
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
@@ -599,9 +602,9 @@ fn game_status() {
     }
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
-        logic.direction = Direction::Up;
-        logic.position_food = (1, 1);
-        logic.position_snake = vec![(4usize, 4usize)].into();
+        logic.set_direction(Direction::Up);
+        logic.set_position_food((1, 1));
+        logic.set_position_snake(vec![(4usize, 4usize)]);
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
         assert!(!logic.next_step().is_over());
@@ -611,8 +614,8 @@ fn game_status() {
     {
         let mut logic = SnakeLogic::new(5, 5).unwrap();
         assert_eq!(logic.direction(), Direction::None);
-        logic.position_food = (1, 1);
-        logic.position_snake = vec![(4usize, 4usize)].into();
+        logic.set_position_food((1, 1));
+        logic.set_position_snake(vec![(4usize, 4usize)]);
         for _ in 0..1000 {
             assert!(!logic.next_step().is_over())
         }
@@ -644,45 +647,45 @@ fn all() {
 #[test]
 fn up_test() {
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InMainMenu);
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     game_with_menu.up_pressed();
     assert_eq!(
-        game_with_menu.menu.selected_option(),
+        game_with_menu.menu().selected_option(),
         SelectedOption::Settings as u8
     );
 
-    game_with_menu.game_or_menu = GameOrMenu::InGame;
+    game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     game_with_menu.up_pressed();
-    assert_eq!(game_with_menu.game.direction(), Direction::Up);
+    assert_eq!(game_with_menu.game().direction(), Direction::Up);
 }
 
 #[test]
 fn right_test() {
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InMainMenu);
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     game_with_menu.right_pressed();
     assert_eq!(
-        game_with_menu.menu.selected_option(),
+        game_with_menu.menu().selected_option(),
         SelectedOption::NewGame as u8
     );
 
-    game_with_menu.game_or_menu = GameOrMenu::InGame;
+    game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     game_with_menu.right_pressed();
-    assert_eq!(game_with_menu.game.direction(), Direction::Right);
+    assert_eq!(game_with_menu.game().direction(), Direction::Right);
 }
 #[test]
 fn left_test() {
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InMainMenu);
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     game_with_menu.left_pressed();
     assert_eq!(
-        game_with_menu.menu.selected_option(),
+        game_with_menu.menu().selected_option(),
         SelectedOption::NewGame as u8
     );
 
-    game_with_menu.game_or_menu = GameOrMenu::InGame;
+    game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     game_with_menu.left_pressed();
-    assert_eq!(game_with_menu.game.direction(), Direction::Left);
+    assert_eq!(game_with_menu.game().direction(), Direction::Left);
 }
 #[test]
 fn down_test() {
@@ -690,47 +693,48 @@ fn down_test() {
     game_with_menu.down_pressed();
 
     assert_eq!(
-        game_with_menu.menu.selected_option(),
+        game_with_menu.menu().selected_option(),
         SelectedOption::Settings as u8
     );
 
-    game_with_menu.game_or_menu = GameOrMenu::InGame;
+    game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     game_with_menu.down_pressed();
-    assert_eq!(game_with_menu.game.direction(), Direction::Down);
+    assert_eq!(game_with_menu.game().direction(), Direction::Down);
 }
 #[test]
 fn enter_or_space_test() {
     // In the main menu, both keys start a new game.
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InMainMenu);
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     game_with_menu.space_pressed();
     assert_eq!(
-        game_with_menu.menu.selected_option(),
+        game_with_menu.menu().selected_option(),
         SelectedOption::NewGame as u8
     );
-    assert_eq!(game_with_menu.game.is_paused(), false);
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InGame);
+    assert!(!game_with_menu.game().is_paused());
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InGame);
 
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     game_with_menu.enter_pressed();
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InGame);
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InGame);
 
     // In an ongoing game both keys toggle pause.
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
-    game_with_menu.game_or_menu = GameOrMenu::InGame;
+    game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     game_with_menu.space_pressed();
-    assert_eq!(game_with_menu.game.is_paused(), true);
+    assert!(game_with_menu.game().is_paused());
     game_with_menu.enter_pressed();
-    assert_eq!(game_with_menu.game.is_paused(), false);
+    assert!(!game_with_menu.game().is_paused());
 }
 
 /// Drives a fresh in-game snake into a wall until it is game over.
 fn drive_into_wall(game_with_menu: &mut GameWithMenu) {
-    game_with_menu.game_or_menu = GameOrMenu::InGame;
-    game_with_menu.game.change_direction(Direction::Right);
+    game_with_menu.set_game_or_menu(GameOrMenu::InGame);
+    // Public API only: right-steer the snake and tick it until it dies.
+    game_with_menu.right_pressed();
     let start = Instant::now();
     for i in 1..=30u64 {
-        game_with_menu.game.update(start + Duration::from_millis(200 * i));
+        game_with_menu.update(start + Duration::from_millis(200 * i));
     }
 }
 
@@ -739,18 +743,18 @@ fn finish_keys() {
     // Space starts a new game and stays in-game.
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     drive_into_wall(&mut game_with_menu);
-    assert!(game_with_menu.game.is_over());
+    assert!(game_with_menu.game().is_over());
     game_with_menu.space_pressed();
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InGame);
-    assert!(!game_with_menu.game.is_over());
-    assert_eq!(game_with_menu.game.score(), 0);
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InGame);
+    assert!(!game_with_menu.game().is_over());
+    assert_eq!(game_with_menu.game().score(), 0);
 
     // Enter returns to the main menu instead.
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     drive_into_wall(&mut game_with_menu);
-    assert!(game_with_menu.game.is_over());
+    assert!(game_with_menu.game().is_over());
     game_with_menu.enter_pressed();
-    assert_eq!(game_with_menu.game_or_menu, GameOrMenu::InMainMenu);
+    assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
 }
 
 ////////////////////////////////////////////////////////////// Drawing helpers and frame tiling
@@ -763,14 +767,7 @@ struct RecordingFrame {
 }
 
 impl DrawableOn for RecordingFrame {
-    fn draw_text(
-        &mut self,
-        text: &str,
-        _color_rgb: (u8, u8, u8),
-        x: usize,
-        y: usize,
-        size: f32,
-    ) {
+    fn draw_text(&mut self, text: &str, _color_rgb: (u8, u8, u8), x: usize, y: usize, size: f32) {
         self.texts.push((text.to_string(), x, y, size));
     }
 
@@ -796,7 +793,12 @@ impl DrawableOn for RecordingFrame {
 fn tiles_frame() {
     let (width, height) = (1220usize, 620usize); // not divisible by the board size
     let (board_w, board_h) = (25usize, 25usize);
-    let mut frame = RecordingFrame { width, height, rects: Vec::new(), texts: Vec::new() };
+    let mut frame = RecordingFrame {
+        width,
+        height,
+        rects: Vec::new(),
+        texts: Vec::new(),
+    };
 
     for y in 0..board_h {
         for x in 0..board_w {
@@ -821,10 +823,15 @@ fn tiles_frame() {
 #[test]
 fn score_in_frame() {
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
-    game_with_menu.game_or_menu = GameOrMenu::InGame;
+    game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     // Bevy's fixed frame size: the old hardcoded (500, 700) was below it.
     let (width, height) = (1220usize, 620usize);
-    let mut frame = RecordingFrame { width, height, rects: Vec::new(), texts: Vec::new() };
+    let mut frame = RecordingFrame {
+        width,
+        height,
+        rects: Vec::new(),
+        texts: Vec::new(),
+    };
 
     game_with_menu.draw(&mut frame);
 
@@ -847,11 +854,16 @@ fn score_in_frame() {
 fn over_msg_fits() {
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     drive_into_wall(&mut game_with_menu);
-    assert!(game_with_menu.game.is_over());
+    assert!(game_with_menu.game().is_over());
 
     // Bevy's fixed frame size.
     let (width, height) = (1220usize, 620usize);
-    let mut frame = RecordingFrame { width, height, rects: Vec::new(), texts: Vec::new() };
+    let mut frame = RecordingFrame {
+        width,
+        height,
+        rects: Vec::new(),
+        texts: Vec::new(),
+    };
     game_with_menu.draw(&mut frame);
 
     // The message is split into two lines, both at size 10 and inside the frame.
@@ -874,4 +886,251 @@ fn over_msg_fits() {
             height
         );
     }
+}
+
+////////////////////////////////////////////////////////////// Save-name prompt input
+#[test]
+fn name_prompt_closed_by_default() {
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    // No prompt open: typing, backspace and Esc are all no-ops.
+    game_with_menu.input_char('a');
+    game_with_menu.backspace_pressed();
+    game_with_menu.escape_pressed();
+    assert_eq!(game_with_menu.name_prompt_buffer(), None);
+}
+
+#[test]
+fn name_prompt_filters_and_caps() {
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    game_with_menu.open_name_prompt();
+    for c in "a7_".chars() {
+        game_with_menu.input_char(c);
+    }
+    // Off-alphabet characters are dropped.
+    game_with_menu.input_char(' ');
+    game_with_menu.input_char('\u{e9}');
+    assert_eq!(game_with_menu.name_prompt_buffer(), Some("a7_"));
+
+    // The 11-character cap is enforced in the input.
+    for _ in 0..20 {
+        game_with_menu.input_char('x');
+    }
+    let buffer = game_with_menu.name_prompt_buffer().unwrap();
+    assert_eq!(buffer.len(), GameWithMenu::MAX_NAME_LENGTH);
+}
+
+#[test]
+fn name_prompt_backspace_and_escape() {
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    game_with_menu.open_name_prompt();
+    for c in "abc".chars() {
+        game_with_menu.input_char(c);
+    }
+    game_with_menu.backspace_pressed();
+    assert_eq!(game_with_menu.name_prompt_buffer(), Some("ab"));
+
+    // Esc cancels the prompt; further input is ignored again.
+    game_with_menu.escape_pressed();
+    assert_eq!(game_with_menu.name_prompt_buffer(), None);
+    game_with_menu.input_char('z');
+    assert_eq!(game_with_menu.name_prompt_buffer(), None);
+}
+
+////////////////////////////////////////////////////////////// Save / load / delete
+use crate::save::{FileStorage, MemoryStorage, SavedGame, Storage, StorageError};
+
+/// A game mid-play with a known state: 2-cell snake heading Right on the
+/// Normal board, food away from its path, two growth squares pending.
+fn armed_game() -> GameWithMenu {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 2);
+    gwm
+}
+
+#[test]
+fn save_roundtrip() {
+    let mut game = armed_game();
+    let mut storage = MemoryStorage::default();
+    assert!(game.save(&mut storage, "slot1").is_ok());
+
+    // The stored bytes parse back to the exact snapshot.
+    let saved = SavedGame::from_game(&game.game());
+    let raw = storage.load("slot1").unwrap();
+    assert_eq!(
+        SavedGame::from_json(&String::from_utf8_lossy(&raw)).unwrap(),
+        saved
+    );
+
+    // And restoring it reproduces every gameplay field.
+    let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
+    assert!(loaded.load(&mut storage, "slot1").is_ok());
+    assert_eq!(loaded.game_or_menu(), GameOrMenu::InGame);
+    assert_eq!(*loaded.game().snake(), *game.game().snake());
+    assert_eq!(loaded.game().food(), game.game().food());
+    assert_eq!(loaded.game().direction(), game.game().direction());
+    assert_eq!(loaded.game().growth_pending(), game.game().growth_pending());
+    assert_eq!(loaded.game().difficulty(), game.game().difficulty());
+    assert_eq!(
+        (loaded.game().width(), loaded.game().height()),
+        (game.game().width(), game.game().height())
+    );
+    assert_eq!(loaded.game().timestep(), game.game().timestep());
+}
+
+#[test]
+fn no_save_in_menu() {
+    let mut storage = MemoryStorage::default();
+
+    // Main menu: there is no active game to save.
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    assert!(matches!(
+        gwm.save(&mut storage, "slot1"),
+        Err(StorageError::Invalid(_))
+    ));
+
+    // A finished game cannot be saved either.
+    let mut over = armed_game();
+    drive_into_wall(&mut over);
+    assert!(over.game().is_over());
+    assert!(matches!(
+        over.save(&mut storage, "slot1"),
+        Err(StorageError::Invalid(_))
+    ));
+
+    // Nothing was written in either case.
+    assert!(matches!(
+        gwm.load(&mut storage, "slot1"),
+        Err(StorageError::NotFound)
+    ));
+}
+
+#[test]
+fn load_from_menu() {
+    let mut game = armed_game();
+    let mut storage = MemoryStorage::default();
+    assert!(game.save(&mut storage, "slot1").is_ok());
+
+    // Loading is allowed from the main menu: it resumes the saved game.
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InMainMenu);
+    assert!(gwm.load(&mut storage, "slot1").is_ok());
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InGame);
+}
+
+#[test]
+fn delete_save() {
+    let mut game = armed_game();
+    let mut storage = MemoryStorage::default();
+    assert!(game.save(&mut storage, "slot1").is_ok());
+    assert!(matches!(game.delete_save(&mut storage, "slot1"), Ok(())));
+    // Deleting again reports NotFound.
+    assert!(matches!(
+        game.delete_save(&mut storage, "slot1"),
+        Err(StorageError::NotFound)
+    ));
+}
+
+#[test]
+fn load_missing() {
+    let mut gwm = armed_game();
+    let mut storage = MemoryStorage::default();
+    assert!(matches!(
+        gwm.load(&mut storage, "nope"),
+        Err(StorageError::NotFound)
+    ));
+}
+
+#[test]
+fn corrupt_load() {
+    let mut gwm = armed_game();
+    let mut storage = MemoryStorage::default();
+    storage.save("bad", b"not json").unwrap();
+    assert!(matches!(
+        gwm.load(&mut storage, "bad"),
+        Err(StorageError::Parse(_))
+    ));
+}
+
+#[test]
+fn invalid_load() {
+    let mut gwm = armed_game();
+    let mut storage = MemoryStorage::default();
+
+    // Food inside the snake.
+    let mut bad = SavedGame::from_game(&gwm.game());
+    bad.food = *bad.snake.last().unwrap();
+    storage
+        .save("food_in_snake", bad.to_json().unwrap().as_bytes())
+        .unwrap();
+    assert!(matches!(
+        gwm.load(&mut storage, "food_in_snake"),
+        Err(StorageError::Invalid(_))
+    ));
+
+    // Unsupported version.
+    let mut old = SavedGame::from_game(&gwm.game());
+    old.version = 99;
+    storage
+        .save("old", old.to_json().unwrap().as_bytes())
+        .unwrap();
+    assert!(matches!(
+        gwm.load(&mut storage, "old"),
+        Err(StorageError::Invalid(_))
+    ));
+
+    // Board size that does not match the difficulty.
+    let mut wrong = SavedGame::from_game(&gwm.game());
+    wrong.width = 99;
+    storage
+        .save("wrong_size", wrong.to_json().unwrap().as_bytes())
+        .unwrap();
+    assert!(matches!(
+        gwm.load(&mut storage, "wrong_size"),
+        Err(StorageError::Invalid(_))
+    ));
+
+    // Zero timestep.
+    let mut slow = SavedGame::from_game(&gwm.game());
+    slow.timestep_ms = 0;
+    storage
+        .save("slow", slow.to_json().unwrap().as_bytes())
+        .unwrap();
+    assert!(matches!(
+        gwm.load(&mut storage, "slow"),
+        Err(StorageError::Invalid(_))
+    ));
+}
+
+#[test]
+fn file_roundtrip() {
+    let dir = std::env::temp_dir().join(format!("snake-save-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut storage = FileStorage::with_dir(dir.clone());
+
+    let mut game = armed_game();
+    assert!(game.save(&mut storage, "slot1").is_ok());
+
+    let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
+    assert!(loaded.load(&mut storage, "slot1").is_ok());
+    assert_eq!(*loaded.game().snake(), *game.game().snake());
+    assert_eq!(loaded.game().food(), game.game().food());
+
+    assert!(matches!(storage.delete("slot1"), Ok(())));
+    assert!(matches!(
+        storage.delete("slot1"),
+        Err(StorageError::NotFound)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bad_name() {
+    // Names must not be able to escape the save directory.
+    let mut storage = FileStorage::with_dir(std::env::temp_dir());
+    assert!(matches!(
+        storage.save("../evil", b"x"),
+        Err(StorageError::Invalid(_))
+    ));
+    assert!(matches!(storage.load("a/b"), Err(StorageError::Invalid(_))));
 }

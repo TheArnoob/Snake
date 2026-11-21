@@ -1,6 +1,7 @@
 use crate::Direction;
 use crate::internal::GameResult;
 use crate::snakelogic::SnakeLogic;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 use web_time::{Duration, Instant};
@@ -8,6 +9,7 @@ use web_time::{Duration, Instant};
 #[derive(Debug)]
 pub struct SnakeGame {
     snake_logic: SnakeLogic,
+    difficulty: GameDifficulty,
     now: Instant,
     paused: bool,
     last_logic_update: Instant,
@@ -17,18 +19,12 @@ pub struct SnakeGame {
 
 impl Default for SnakeGame {
     fn default() -> Self {
-        Self {
-            snake_logic: SnakeLogic::new(25, 25).expect("Cannot fail"),
-            now: Instant::now(),
-            paused: Default::default(),
-            last_logic_update: Instant::now(),
-            last_game_result: Default::default(),
-            timestep: Default::default(),
-        }
+        // A default game is a Normal-difficulty game
+        Self::new(GameDifficulty::Normal)
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum GameDifficulty {
     Hard,
     Normal,
@@ -85,12 +81,32 @@ impl SnakeGame {
 
         SnakeGame {
             snake_logic,
+            difficulty,
             now,
             paused: false,
             last_logic_update: Instant::now(),
             last_game_result: GameResult::NoOp,
             timestep: difficulty.timestep(),
         }
+    }
+
+    pub fn difficulty(&self) -> GameDifficulty {
+        self.difficulty
+    }
+
+    /// Growth squares still to be applied after the next move.
+    pub fn growth_pending(&self) -> usize {
+        self.snake_logic.amount_of_growth()
+    }
+
+    /// Squares added per food eaten.
+    pub fn growth_per_food(&self) -> usize {
+        self.snake_logic.growth_per_food()
+    }
+
+    /// Milliseconds between logic steps at the current speed.
+    pub fn timestep(&self) -> Duration {
+        self.timestep
     }
 
     pub fn height(&self) -> usize {
@@ -109,17 +125,38 @@ impl SnakeGame {
         self.snake_logic.snake()
     }
 
-    #[cfg(test)]
     pub fn direction(&self) -> Direction {
         self.snake_logic.direction()
+    }
+
+    /// Restores a previously saved state (see `save::SavedGame`). The game
+    /// must have been created at the same difficulty as the save.
+    pub fn restore_state(
+        &mut self,
+        snake: Vec<(usize, usize)>,
+        food: (usize, usize),
+        direction: Direction,
+        growth_pending: usize,
+        growth_per_food: usize,
+        timestep: Duration,
+    ) {
+        self.snake_logic
+            .restore(snake, food, direction, growth_pending, growth_per_food);
+        self.timestep = timestep;
+        // A restored game is playable again and starts paused.
+        self.last_game_result = GameResult::NoOp;
+        self.paused = true;
+        let now = Instant::now();
+        self.now = now;
+        self.last_logic_update = now;
     }
 
     pub fn change_direction(&mut self, direction: Direction) {
         self.snake_logic.change_direction(direction)
     }
 
-    pub fn set_paused(&mut self, new_paused: bool) {
-        self.paused = new_paused;
+    pub fn change_paused(&mut self) {
+        self.paused = !self.paused;
     }
 
     pub fn is_paused(&self) -> bool {
@@ -129,7 +166,7 @@ impl SnakeGame {
     /// The number of foods eaten, derived from the snake's length:
     /// it starts at 1 and grows by `growth_per_food` per food.
     pub fn score(&self) -> usize {
-        (self.snake().len() - 1) / self.snake_logic.growth_per_food
+        (self.snake().len() - 1) / self.snake_logic.growth_per_food()
     }
 
     pub fn is_over(&self) -> bool {

@@ -27,6 +27,6 @@ impl GameResult {
     /// If the game has ended (won or lost), it gives [`true`].
     /// Otherwise it gives [`false`].
     pub fn is_finished(&self) -> bool {
-        return matches!(self, GameResult::GameOver | GameResult::Won);
+        matches!(self, GameResult::GameOver | GameResult::Won)
     }
 }

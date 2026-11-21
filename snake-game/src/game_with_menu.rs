@@ -2,15 +2,22 @@ use crate::{
     Direction,
     game::{GameDifficulty, SnakeGame},
     menu::{Difficulty, Menu, MenuAction, MenuType, SelectedSetting},
+    save::{SavedGame, Storage, StorageError},
     traits::DrawableOn,
 };
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct GameWithMenu {
-    pub(crate) game: SnakeGame,
-    pub(crate) menu: Menu,
-    pub(crate) game_or_menu: GameOrMenu,
+    game: SnakeGame,
+    menu: Menu,
+    game_or_menu: GameOrMenu,
+    /// Save/load backend attached by the frontend at startup. None until
+    /// `attach_storage` is called (iced never attaches one).
+    storage: Option<Box<dyn Storage + Send + Sync>>,
+    /// Buffer of an open save-name prompt; None when no prompt is open.
+    name_prompt: Option<String>,
 }
+
 impl GameWithMenu {
     #[cfg(test)]
     pub fn new(difficulty: GameDifficulty) -> Self {
@@ -18,7 +25,24 @@ impl GameWithMenu {
             game: SnakeGame::new(difficulty),
             menu: Menu::new(),
             game_or_menu: GameOrMenu::InMainMenu,
+            storage: None,
+            name_prompt: None,
         }
+    }
+
+    /// The live game (read-only; tests use the `#[cfg(test)]` seams below).
+    pub fn game(&self) -> &SnakeGame {
+        &self.game
+    }
+
+    /// The menu state.
+    pub fn menu(&self) -> &Menu {
+        &self.menu
+    }
+
+    /// Whether the screen shows the game or the main menu.
+    pub fn game_or_menu(&self) -> GameOrMenu {
+        self.game_or_menu
     }
 
     pub fn update(&mut self, now: web_time::Instant) {
@@ -42,16 +66,14 @@ impl GameWithMenu {
     pub fn left_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => self.game.change_direction(Direction::Left),
-            GameOrMenu::InMainMenu => match self.menu.menu_type() {
-                MenuType::MainMenu => (),
-                MenuType::SettingsMenu => match self.menu.menu_type() {
-                    MenuType::MainMenu => (),
-                    MenuType::SettingsMenu => match self.menu.selected_setting() {
-                        SelectedSetting::Difficulty => self.menu.previous_difficulty(),
-                        SelectedSetting::Back => (),
-                    },
-                },
-            },
+            // Only the settings menu reacts to left/right.
+            GameOrMenu::InMainMenu if self.menu.menu_type() == MenuType::SettingsMenu => {
+                match self.menu.selected_setting() {
+                    SelectedSetting::Difficulty => self.menu.previous_difficulty(),
+                    SelectedSetting::Back => (),
+                }
+            }
+            _ => (),
         }
     }
     pub fn down_pressed(&mut self) {
@@ -64,13 +86,14 @@ impl GameWithMenu {
     pub fn right_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => self.game.change_direction(Direction::Right),
-            GameOrMenu::InMainMenu => match self.menu.menu_type() {
-                MenuType::MainMenu => (),
-                MenuType::SettingsMenu => match self.menu.selected_setting() {
+            // Only the settings menu reacts to left/right.
+            GameOrMenu::InMainMenu if self.menu.menu_type() == MenuType::SettingsMenu => {
+                match self.menu.selected_setting() {
                     SelectedSetting::Difficulty => self.menu.next_difficulty(),
                     SelectedSetting::Back => (),
-                },
-            },
+                }
+            }
+            _ => (),
         }
     }
     pub fn space_pressed(&mut self) {
@@ -80,7 +103,7 @@ impl GameWithMenu {
                     // Space starts a new game at the selected difficulty.
                     self.game = SnakeGame::new(self.menu_difficulty());
                 } else {
-                    self.game.set_paused(!self.game.is_paused())
+                    self.game.change_paused()
                 }
             }
             GameOrMenu::InMainMenu => self.handle_menu_action(),
@@ -94,11 +117,104 @@ impl GameWithMenu {
                     // Enter returns to the main menu.
                     self.game_or_menu = GameOrMenu::InMainMenu;
                 } else {
-                    self.game.set_paused(!self.game.is_paused())
+                    self.game.change_paused()
                 }
             }
             GameOrMenu::InMainMenu => self.handle_menu_action(),
         }
+    }
+
+    /// Maximum length of a user-typed save name.
+    pub const MAX_NAME_LENGTH: usize = 11;
+
+    // ------------------------------------------------------------------
+    // Save-name prompt input. The save/load screens open the prompt; until
+    // they exist it stays closed, so frontends can route Escape and typed
+    // characters unconditionally (everything is a no-op while closed).
+    // ------------------------------------------------------------------
+
+    /// Attaches the save/load backend once at startup.
+    pub fn attach_storage(&mut self, storage: Box<dyn Storage + Send + Sync>) {
+        self.storage = Some(storage);
+    }
+
+    /// Esc cancels an open name prompt; no-op when none is open (bevy has
+    /// no other use for Escape).
+    /// TODO: This is nonsense and has to go. Should be in the UI.
+    pub fn escape_pressed(&mut self) {
+        if self.name_prompt.is_some() {
+            self.name_prompt = None;
+        }
+    }
+
+    /// Feeds a typed character into the open save-name prompt. Ignored when
+    /// no prompt is open; anything outside the name alphabet (ASCII letters,
+    /// digits, underscore) or beyond [`Self::MAX_NAME_LENGTH`] characters is
+    /// dropped.
+    pub fn input_char(&mut self, c: char) {
+        if let Some(buffer) = &mut self.name_prompt
+            && buffer.len() < Self::MAX_NAME_LENGTH
+            && (c.is_ascii_alphanumeric() || c == '_')
+        {
+            buffer.push(c);
+        }
+    }
+
+    /// Removes the last character of the open save-name prompt.
+    pub fn backspace_pressed(&mut self) {
+        if let Some(buffer) = &mut self.name_prompt {
+            buffer.pop();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Saving. Only an active, unfinished game can be saved: from the main
+    // menu there is no game in progress to persist. Loading and deleting
+    // work from any screen.
+    // ------------------------------------------------------------------
+
+    /// Saves the current game under `name`. Fails with
+    /// [`StorageError::Invalid`] when called from the main menu or after the
+    /// game has ended (won or lost).
+    pub fn save(&mut self, storage: &mut dyn Storage, name: &str) -> Result<(), StorageError> {
+        if !matches!(self.game_or_menu, GameOrMenu::InGame)
+            || self.game.is_over()
+            || self.game.is_won()
+        {
+            return Err(StorageError::Invalid("no active game to save".into()));
+        }
+        let saved = SavedGame::from_game(&self.game);
+        // Never persist a state that would fail validation on load.
+        saved.validate()?;
+        storage.save(name, saved.to_json()?.as_bytes())
+    }
+
+    /// Loads the save called `name` and resumes it as an active game.
+    pub fn load(&mut self, storage: &mut dyn Storage, name: &str) -> Result<(), StorageError> {
+        let bytes = storage.load(name)?;
+        let saved = SavedGame::from_json(&String::from_utf8_lossy(&bytes))?;
+        // Reject impossible states before touching the live game.
+        saved.validate()?;
+        self.game = SnakeGame::new(saved.difficulty);
+        self.game.restore_state(
+            saved.snake,
+            saved.food,
+            saved.direction,
+            saved.growth_pending,
+            saved.growth_per_food,
+            web_time::Duration::from_millis(saved.timestep_ms.into()),
+        );
+        self.game_or_menu = GameOrMenu::InGame;
+        Ok(())
+    }
+
+    /// Deletes the save called `name`. Allowed from any screen.
+    pub fn delete_save(
+        &mut self,
+        storage: &mut dyn Storage,
+        name: &str,
+    ) -> Result<(), StorageError> {
+        storage.delete(name)
     }
 
     fn handle_menu_action(&mut self) {
@@ -108,7 +224,7 @@ impl GameWithMenu {
                 self.game = SnakeGame::new(self.menu_difficulty());
                 self.game_or_menu = GameOrMenu::InGame;
             }
-        };
+        }
     }
 
     fn menu_difficulty(&self) -> GameDifficulty {
@@ -164,7 +280,7 @@ impl GameWithMenu {
                 // Relative to the frame so it stays on screen in both
                 // frontends (bevy's frame is a fixed 1220×620).
                 frame.draw_text(
-                    &format!("Your score: {:?}", self.game.score()),
+                    &format!("Your score: {}", self.game.score()),
                     (255, 255, 255),
                     frame.width() / 2,
                     text_size as usize,
@@ -182,7 +298,7 @@ impl GameWithMenu {
                     );
                     frame.draw_text(
                         &format!(
-                            "and enter to return to the menu. Your score: {:?}",
+                            "and enter to return to the menu. Your score: {}",
                             self.game.score()
                         ),
                         (255, 0, 0),
@@ -201,7 +317,7 @@ impl GameWithMenu {
                     );
                     frame.draw_text(
                         &format!(
-                            "and enter to return to the menu. Your score: {:?}",
+                            "and enter to return to the menu. Your score: {}",
                             self.game.score()
                         ),
                         (0, 255, 0),
@@ -212,8 +328,7 @@ impl GameWithMenu {
                 }
             }
             GameOrMenu::InMainMenu => {
-                for (i, currrent_selected_option) in
-                    self.menu.all_possibilities().iter().enumerate()
+                for (i, current_selected_option) in self.menu.all_possibilities().iter().enumerate()
                 {
                     let color_rgb = if i == self.menu.selected_option() as usize {
                         selected_color
@@ -222,7 +337,7 @@ impl GameWithMenu {
                     };
 
                     frame.draw_text(
-                        currrent_selected_option,
+                        current_selected_option,
                         color_rgb,
                         frame.width() / 2,
                         frame.height() / 2 + ((i as u8) * text_gap) as usize,
@@ -233,6 +348,44 @@ impl GameWithMenu {
         }
     }
 }
+// Test-only seams: the tests live in a separate module and cannot touch the
+// private fields directly. These methods exist only in test builds.
+#[cfg(test)]
+impl GameWithMenu {
+    /// Sets the screen directly (bypassing menu navigation).
+    pub fn set_game_or_menu(&mut self, game_or_menu: GameOrMenu) {
+        self.game_or_menu = game_or_menu;
+    }
+
+    /// Restores the live game to a known mid-play state, keeping its current
+    /// growth-per-food and timestep.
+    pub fn restore_for_test(
+        &mut self,
+        snake: Vec<(usize, usize)>,
+        food: (usize, usize),
+        direction: Direction,
+        growth_pending: usize,
+    ) {
+        let gpf = self.game.growth_per_food();
+        let ts = self.game.timestep();
+        self.game
+            .restore_state(snake, food, direction, growth_pending, gpf, ts);
+        // Restored games start paused by design; tests tick them directly.
+        self.game.change_paused();
+    }
+
+    /// Opens an empty save-name prompt (the save/load screens will do this
+    /// for real).
+    pub fn open_name_prompt(&mut self) {
+        self.name_prompt = Some(String::new());
+    }
+
+    /// The current name-prompt buffer, if a prompt is open.
+    pub fn name_prompt_buffer(&self) -> Option<&str> {
+        self.name_prompt.as_deref()
+    }
+}
+
 /// This function does a transformation from the logic to the graphics and draws the square.
 /// Can draw a square in any color or size
 pub fn draw_snake_square<T: DrawableOn>(
