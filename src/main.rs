@@ -48,8 +48,21 @@ impl SnakeGUI {
                 self.system_cache.clear();
                 Task::none()
             }
-            // Gracefully close the window instead of calling process::exit.
-            Message::Close => window::get_oldest().and_then(|id| window::close(id)),
+            // Escape first cancels an open name prompt or save/load question;
+            // only when there is nothing to cancel does it close the window.
+            Message::Close => {
+                let cancelled = self
+                    .game_with_menu
+                    .lock()
+                    .expect("Poisoned")
+                    .escape_pressed();
+                if cancelled {
+                    Task::none()
+                } else {
+                    // Gracefully close the window instead of calling process::exit.
+                    window::get_oldest().and_then(window::close)
+                }
+            }
         }
     }
 
@@ -64,8 +77,10 @@ impl SnakeGUI {
     fn subscription(&self) -> Subscription<Message> {
         let frames = window::frames().map(Message::Tick);
         let close_on_escape = event::listen_with(|event, _status, _window| match event {
-            iced::event::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, .. })
-                if key == Key::Named(iced::keyboard::key::Named::Escape) => Some(Message::Close),
+            iced::event::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: Key::Named(iced::keyboard::key::Named::Escape),
+                ..
+            }) => Some(Message::Close),
             _ => None,
         });
         Subscription::batch([frames, close_on_escape])
@@ -145,7 +160,7 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                 .draw(&mut IcedFrame(frame));
         });
 
-        return vec![my_snake];
+        vec![my_snake]
     }
 
     fn update(
@@ -191,8 +206,21 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                         let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
                         game_with_menu.enter_pressed();
                         (Captured, Some(T::default()))
+                    } else if let Key::Character(text) = key {
+                        // Typed characters feed the save-name prompt; the game
+                        // ignores them when no prompt is open.
+                        if let Some(c) = text.chars().next() {
+                            let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
+                            game_with_menu.input_char(c);
+                        }
+                        (Captured, Some(T::default()))
+                    } else if key == Key::Named(iced::keyboard::key::Named::Backspace) {
+                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
+                        game_with_menu.backspace_pressed();
+                        (Captured, Some(T::default()))
                     } else {
-                        // Escape is handled at the application level (closes the window).
+                        // Escape is handled at the application level: it cancels
+                        // an open prompt/question, otherwise closes the window.
                         (Ignored, None)
                     }
                 }
@@ -209,10 +237,17 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
 
 impl Default for SnakeGUI {
     fn default() -> Self {
+        // Attach the save/load backend once at startup (mirrors bevy): files
+        // next to the executable natively, localStorage on wasm.
+        let mut game_with_menu = GameWithMenu::default();
+        #[cfg(not(target_family = "wasm"))]
+        game_with_menu.attach_storage(Box::new(snake_game::save::FileStorage::new()));
+        #[cfg(target_family = "wasm")]
+        game_with_menu.attach_storage(Box::new(snake_game::save::BrowserStorage::default()));
         Self {
             system_cache: Default::default(),
             now: Instant::now(),
-            game_with_menu: Arc::new(Mutex::new(GameWithMenu::default())),
+            game_with_menu: Arc::new(Mutex::new(game_with_menu)),
         }
     }
 }

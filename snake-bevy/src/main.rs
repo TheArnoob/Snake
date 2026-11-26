@@ -128,7 +128,7 @@ fn snake_down_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
 
 /// Esc cancels an open name prompt (bevy has no other use for Escape).
 fn snake_escape_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    let _ = game_with_menu.0.escape_pressed();
+    game_with_menu.0.escape_pressed();
 }
 
 /// Feeds typed characters into the save-name prompt. GameWithMenu ignores
@@ -339,7 +339,7 @@ fn draw_frame(
     materials: ResMut<Assets<ColorMaterial>>,
     mut entities: ResMut<Entities>,
     game_with_menu: ResMut<GameWithMenuResource>,
-    rect_query: Query<
+    mut rect_query: Query<
         (
             &mut Transform,
             &mut Visibility,
@@ -348,17 +348,28 @@ fn draw_frame(
         ),
         Without<Text2d>,
     >,
-    text_query: TextQuery<'_, '_, '_, '_, '_, '_, '_>,
+    mut text_query: TextQuery<'_, '_, '_, '_, '_, '_, '_>,
 ) {
-    //   Adding all used rectangles to the unused ones.
+    //   Hiding everything drawn last frame and returning it to the pool. This
+    //   frame's draw calls re-show exactly what they use, so a frame that draws
+    //   fewer things (e.g. no preview) never leaves stale pixels behind.
     {
         let mut buffer = Vec::new();
         buffer.append(&mut entities.used_rects);
+        for e in &buffer {
+            let (_transform, mut vis, _color, _mesh) = rect_query.get_mut(*e).expect("Cannot fail");
+            *vis = Visibility::Hidden;
+        }
         entities.unused_rects.append(&mut buffer);
     }
     {
         let mut buffer = Vec::new();
         buffer.append(&mut entities.used_text);
+        for e in &buffer {
+            let (_transform, mut vis, _color, _text, _font) =
+                text_query.get_mut(*e).expect("Cannot fail");
+            *vis = Visibility::Hidden;
+        }
         entities.unused_text.append(&mut buffer);
     }
     let mut frame = Frame {

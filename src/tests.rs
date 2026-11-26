@@ -1,5 +1,5 @@
-use iced::keyboard::{Event as KeyboardEvent, Key, Location, Modifiers};
 use iced::keyboard::key::{Named, NativeCode, Physical};
+use iced::keyboard::{Event as KeyboardEvent, Key, Location, Modifiers};
 use iced::mouse::Cursor;
 use iced::widget::canvas::{self, Event as CanvasEvent, Program};
 use iced::{Point, Rectangle, Size};
@@ -18,14 +18,7 @@ struct RecordingFrame {
 }
 
 impl DrawableOn for RecordingFrame {
-    fn draw_text(
-        &mut self,
-        text: &str,
-        color_rgb: (u8, u8, u8),
-        _x: usize,
-        _y: usize,
-        _size: f32,
-    ) {
+    fn draw_text(&mut self, text: &str, color_rgb: (u8, u8, u8), _x: usize, _y: usize, _size: f32) {
         self.texts.push((text.to_string(), color_rgb));
     }
 
@@ -68,8 +61,15 @@ fn press_key(gui: &SnakeGUI, key: Key) -> canvas::event::Status {
 
 /// Draws the current state into a recording frame and returns its texts.
 fn drawn_texts(gui: &SnakeGUI) -> Vec<(String, (u8, u8, u8))> {
-    let mut frame = RecordingFrame { width: 1220, height: 620, texts: Vec::new() };
-    gui.game_with_menu.lock().expect("Poisoned").draw(&mut frame);
+    let mut frame = RecordingFrame {
+        width: 1220,
+        height: 620,
+        texts: Vec::new(),
+    };
+    gui.game_with_menu
+        .lock()
+        .expect("Poisoned")
+        .draw(&mut frame);
     frame.texts
 }
 
@@ -128,8 +128,21 @@ fn key_capture() {
         press_key(&gui, Key::Named(Named::ArrowUp)),
         canvas::event::Status::Captured
     );
+    // Typed characters are captured: they feed the save-name prompt (the
+    // game ignores them while no prompt is open).
     assert_eq!(
         press_key(&gui, Key::Character("a".into())),
-        canvas::event::Status::Ignored
+        canvas::event::Status::Captured
     );
+}
+
+////////////////////////////////////////////////////////////// Storage attached at startup
+#[test]
+fn storage_attached() {
+    let gui = SnakeGUI::default();
+    // Start a game, then save and delete through the attached backend.
+    press_key(&gui, Key::Named(Named::Enter));
+    let mut gwm = gui.game_with_menu.lock().expect("Poisoned");
+    assert!(gwm.save("slot1").is_ok());
+    assert!(gwm.delete_save("slot1").is_ok());
 }

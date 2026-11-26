@@ -21,7 +21,10 @@ use crate::{
 
 /// Current save file format version. Bump when the schema changes and add a
 /// migration in [`SavedGame::from_json`].
-pub const SAVE_VERSION: u32 = 1;
+pub const SAVE_VERSION: u32 = 2;
+
+/// Maximum length of a user-typed save name.
+pub const MAX_NAME_LENGTH: usize = 11;
 
 #[derive(Debug)]
 /// What went wrong with a save or load.
@@ -70,6 +73,10 @@ pub trait Storage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedGame {
     pub version: u32,
+    /// The user-chosen display name (see [`MAX_NAME_LENGTH`]). v1 saves have
+    /// no name; they migrate to an empty one and fail validation on load.
+    #[serde(default)]
+    pub name: String,
     /// Difficulty the game was played at.
     pub difficulty: GameDifficulty,
     /// Board size in cells (width, height) at save time.
@@ -88,10 +95,12 @@ pub struct SavedGame {
 }
 
 impl SavedGame {
-    /// Captures the current game state for saving.
-    pub fn from_game(game: &SnakeGame) -> Self {
+    /// Captures the current game state for saving under `name` (the menu
+    /// supplies it; validated by [`Self::validate`]).
+    pub fn from_game(game: &SnakeGame, name: String) -> Self {
         Self {
             version: SAVE_VERSION,
+            name,
             difficulty: game.difficulty(),
             width: game.width(),
             height: game.height(),
@@ -110,7 +119,16 @@ impl SavedGame {
     }
 
     pub fn from_json(json: &str) -> Result<Self, StorageError> {
-        serde_json::from_str(json).map_err(|e| StorageError::Parse(e.to_string()))
+        let mut saved =
+            serde_json::from_str::<Self>(json).map_err(|e| StorageError::Parse(e.to_string()))?;
+        // v1 saves predate the name field: migrate them forward. The empty
+        // name then fails validation, so old saves report as invalid rather
+        // than silently loading under a made-up name.
+        if saved.version == 1 {
+            saved.name.clear();
+            saved.version = SAVE_VERSION;
+        }
+        Ok(saved)
     }
 
     /// Checks the save describes a playable state on its difficulty's board.
@@ -129,6 +147,21 @@ impl SavedGame {
                 "board {}x{} does not match {:?}'s {}x{}",
                 self.width, self.height, self.difficulty, width, height
             )));
+        }
+        if self.name.is_empty() {
+            return Err(StorageError::Invalid("save name must not be empty".into()));
+        }
+        if self.name.len() > MAX_NAME_LENGTH {
+            return Err(StorageError::Invalid(format!(
+                "save name is longer than {} characters",
+                MAX_NAME_LENGTH
+            )));
+        }
+        // "<Empty>" labels slots without a save, so it cannot double as one.
+        if self.name == "<Empty>" {
+            return Err(StorageError::Invalid(
+                "<Empty> is reserved for empty slots".into(),
+            ));
         }
         if self.snake.is_empty() {
             return Err(StorageError::Invalid("empty snake".into()));

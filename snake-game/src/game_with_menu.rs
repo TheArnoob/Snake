@@ -1,8 +1,11 @@
 use crate::{
     Direction,
     game::{GameDifficulty, SnakeGame},
-    menu::{Difficulty, Menu, MenuAction, MenuType, SelectedSetting},
-    save::{SavedGame, Storage, StorageError},
+    menu::{
+        Difficulty, Menu, MenuAction, MenuType, SLOT_COUNT, SaveLoadOrigin, SaveLoadQuestion,
+        SaveLoadSection,
+    },
+    save::{MAX_NAME_LENGTH, SavedGame, Storage, StorageError},
     traits::DrawableOn,
 };
 
@@ -12,10 +15,18 @@ pub struct GameWithMenu {
     menu: Menu,
     game_or_menu: GameOrMenu,
     /// Save/load backend attached by the frontend at startup. None until
-    /// `attach_storage` is called (iced never attaches one).
+    /// `attach_storage` is called; without it every slot reads as empty.
     storage: Option<Box<dyn Storage + Send + Sync>>,
     /// Buffer of an open save-name prompt; None when no prompt is open.
     name_prompt: Option<String>,
+    /// Which naming flow an open name prompt belongs to (Save or Rename).
+    naming_action: Option<SaveLoadQuestion>,
+    /// Display names of the fixed slots (None = empty), refreshed when the
+    /// save/load screen opens and after any mutation.
+    slot_names: [Option<String>; SLOT_COUNT],
+    /// Parsed state of the slot under the cursor, for the preview; None while
+    /// no preview is shown.
+    preview: Option<SavedGame>,
 }
 
 impl GameWithMenu {
@@ -27,6 +38,9 @@ impl GameWithMenu {
             game_or_menu: GameOrMenu::InMainMenu,
             storage: None,
             name_prompt: None,
+            naming_action: None,
+            slot_names: [const { None }; SLOT_COUNT],
+            preview: None,
         }
     }
 
@@ -45,6 +59,16 @@ impl GameWithMenu {
         self.game_or_menu
     }
 
+    /// The display names of the fixed slots (None = empty).
+    pub fn slot_names(&self) -> &[Option<String>] {
+        &self.slot_names
+    }
+
+    /// The parsed save under the cursor, while a preview is shown.
+    pub fn preview(&self) -> Option<&SavedGame> {
+        self.preview.as_ref()
+    }
+
     pub fn update(&mut self, now: web_time::Instant) {
         match self.game_or_menu {
             GameOrMenu::InGame => {
@@ -56,46 +80,78 @@ impl GameWithMenu {
         }
     }
 
+    /// Whether the in-game pause screen (with its save/load options) is shown.
+    fn on_pause_screen(&self) -> bool {
+        matches!(self.game_or_menu, GameOrMenu::InGame) && self.game.is_paused()
+    }
+
     pub fn up_pressed(&mut self) {
         match self.game_or_menu {
-            GameOrMenu::InGame => self.game.change_direction(Direction::Up),
-            GameOrMenu::InMainMenu => self.menu.select_previous_option(),
+            GameOrMenu::InGame => {
+                if self.on_pause_screen() {
+                    // The pause screen's options, not steering.
+                    self.menu.pause_select_previous();
+                } else {
+                    self.game.change_direction(Direction::Up);
+                }
+            }
+            GameOrMenu::InMainMenu => {
+                self.menu.select_previous_option();
+                // Keep the slot preview in sync with the cursor.
+                self.update_preview();
+            }
         }
     }
 
     pub fn left_pressed(&mut self) {
         match self.game_or_menu {
-            GameOrMenu::InGame => self.game.change_direction(Direction::Left),
-            // Only the settings menu reacts to left/right.
-            GameOrMenu::InMainMenu if self.menu.menu_type() == MenuType::SettingsMenu => {
-                match self.menu.selected_setting() {
-                    SelectedSetting::Difficulty => self.menu.previous_difficulty(),
-                    SelectedSetting::Back => (),
-                }
+            // The pause screen has a single column, so arrows do nothing there.
+            GameOrMenu::InGame if !self.on_pause_screen() => {
+                self.game.change_direction(Direction::Left);
             }
-            _ => (),
+            GameOrMenu::InGame => (),
+            // The menu decides which screens react to left/right.
+            GameOrMenu::InMainMenu => {
+                self.menu.left_pressed();
+                // Keep the slot preview in sync with the cursor.
+                self.update_preview();
+            }
         }
     }
     pub fn down_pressed(&mut self) {
         match self.game_or_menu {
-            GameOrMenu::InGame => self.game.change_direction(Direction::Down),
-            GameOrMenu::InMainMenu => self.menu.select_next_option(),
+            GameOrMenu::InGame => {
+                if self.on_pause_screen() {
+                    // The pause screen's options, not steering.
+                    self.menu.pause_select_next();
+                } else {
+                    self.game.change_direction(Direction::Down);
+                }
+            }
+            GameOrMenu::InMainMenu => {
+                self.menu.select_next_option();
+                // Keep the slot preview in sync with the cursor.
+                self.update_preview();
+            }
         }
     }
 
     pub fn right_pressed(&mut self) {
         match self.game_or_menu {
-            GameOrMenu::InGame => self.game.change_direction(Direction::Right),
-            // Only the settings menu reacts to left/right.
-            GameOrMenu::InMainMenu if self.menu.menu_type() == MenuType::SettingsMenu => {
-                match self.menu.selected_setting() {
-                    SelectedSetting::Difficulty => self.menu.next_difficulty(),
-                    SelectedSetting::Back => (),
-                }
+            // The pause screen has a single column, so arrows do nothing there.
+            GameOrMenu::InGame if !self.on_pause_screen() => {
+                self.game.change_direction(Direction::Right);
             }
-            _ => (),
+            GameOrMenu::InGame => (),
+            // The menu decides which screens react to left/right.
+            GameOrMenu::InMainMenu => {
+                self.menu.right_pressed();
+                // Keep the slot preview in sync with the cursor.
+                self.update_preview();
+            }
         }
     }
+
     pub fn space_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => {
@@ -103,10 +159,16 @@ impl GameWithMenu {
                     // Space starts a new game at the selected difficulty.
                     self.game = SnakeGame::new(self.menu_difficulty());
                 } else {
+                    // Also resumes from the pause screen (its options use Enter).
                     self.game.change_paused()
                 }
             }
-            GameOrMenu::InMainMenu => self.handle_menu_action(),
+            GameOrMenu::InMainMenu => {
+                if self.name_prompt.is_some() {
+                    return; // Space is not part of naming.
+                }
+                self.handle_menu_action();
+            }
         }
     }
 
@@ -116,21 +178,29 @@ impl GameWithMenu {
                 if self.game.is_over() || self.game.is_won() {
                     // Enter returns to the main menu.
                     self.game_or_menu = GameOrMenu::InMainMenu;
+                } else if self.on_pause_screen() {
+                    // Enter picks a pause-screen option (Save/Load game).
+                    let action = self.menu.pause_enter();
+                    self.apply_menu_action(action);
                 } else {
                     self.game.change_paused()
                 }
             }
-            GameOrMenu::InMainMenu => self.handle_menu_action(),
+            GameOrMenu::InMainMenu => {
+                if self.name_prompt.is_some() {
+                    // Enter confirms the open name prompt.
+                    self.confirm_name();
+                } else {
+                    self.handle_menu_action();
+                }
+            }
         }
     }
 
-    /// Maximum length of a user-typed save name.
-    pub const MAX_NAME_LENGTH: usize = 11;
-
     // ------------------------------------------------------------------
     // Save-name prompt input. The save/load screens open the prompt; until
-    // they exist it stays closed, so frontends can route Escape and typed
-    // characters unconditionally (everything is a no-op while closed).
+    // one is open everything below is a no-op, so frontends can route Escape
+    // and typed characters unconditionally.
     // ------------------------------------------------------------------
 
     /// Attaches the save/load backend once at startup.
@@ -138,22 +208,31 @@ impl GameWithMenu {
         self.storage = Some(storage);
     }
 
-    /// Esc cancels an open name prompt; no-op when none is open (bevy has
-    /// no other use for Escape).
-    /// TODO: This is nonsense and has to go. Should be in the UI.
-    pub fn escape_pressed(&mut self) {
-        if self.name_prompt.is_some() {
-            self.name_prompt = None;
+    /// Esc first cancels an open name prompt (also clearing any pending
+    /// naming), then closes an open save/load question. Returns whether it
+    /// consumed the key so frontends can decide between cancel and quit.
+    pub fn escape_pressed(&mut self) -> bool {
+        if self.name_prompt.take().is_some() {
+            // A cancelled prompt must not leave a stale pending action behind.
+            self.naming_action = None;
+            // The prompt is gone again, so the preview can come back.
+            self.update_preview();
+            return true;
         }
+        let closed_question = self.menu.escape_pressed();
+        if closed_question {
+            // The question is gone again, so the preview can come back.
+            self.update_preview();
+        }
+        closed_question
     }
 
     /// Feeds a typed character into the open save-name prompt. Ignored when
     /// no prompt is open; anything outside the name alphabet (ASCII letters,
-    /// digits, underscore) or beyond [`Self::MAX_NAME_LENGTH`] characters is
-    /// dropped.
+    /// digits, underscore) or beyond [`MAX_NAME_LENGTH`] characters is dropped.
     pub fn input_char(&mut self, c: char) {
         if let Some(buffer) = &mut self.name_prompt
-            && buffer.len() < Self::MAX_NAME_LENGTH
+            && buffer.len() < MAX_NAME_LENGTH
             && (c.is_ascii_alphanumeric() || c == '_')
         {
             buffer.push(c);
@@ -170,28 +249,126 @@ impl GameWithMenu {
     // ------------------------------------------------------------------
     // Saving. Only an active, unfinished game can be saved: from the main
     // menu there is no game in progress to persist. Loading and deleting
-    // work from any screen.
+    // work from any screen. All I/O goes through the attached storage.
     // ------------------------------------------------------------------
 
-    /// Saves the current game under `name`. Fails with
-    /// [`StorageError::Invalid`] when called from the main menu or after the
-    /// game has ended (won or lost).
-    pub fn save(&mut self, storage: &mut dyn Storage, name: &str) -> Result<(), StorageError> {
-        if !matches!(self.game_or_menu, GameOrMenu::InGame)
-            || self.game.is_over()
-            || self.game.is_won()
-        {
-            return Err(StorageError::Invalid("no active game to save".into()));
-        }
-        let saved = SavedGame::from_game(&self.game);
-        // Never persist a state that would fail validation on load.
-        saved.validate()?;
-        storage.save(name, saved.to_json()?.as_bytes())
+    /// The fixed storage key of slot `index` (0-based).
+    pub fn slot_key(index: usize) -> String {
+        format!("slot{}", index + 1)
     }
 
-    /// Loads the save called `name` and resumes it as an active game.
-    pub fn load(&mut self, storage: &mut dyn Storage, name: &str) -> Result<(), StorageError> {
-        let bytes = storage.load(name)?;
+    /// The attached save/load backend. Frontends attach one at startup and
+    /// keep it until the program closes, so it is `'static`.
+    fn storage_mut(&mut self) -> Result<&mut (dyn Storage + Send + Sync + 'static), StorageError> {
+        self.storage
+            .as_deref_mut()
+            .ok_or_else(|| StorageError::Invalid("no storage attached".into()))
+    }
+
+    /// Whether a saveable game is live: playing or paused, including while
+    /// parked on the save/load screen opened from the pause screen (where
+    /// `game_or_menu` is InMainMenu only so that screen can be drawn).
+    fn active_game(&self) -> bool {
+        let on_screen = matches!(self.game_or_menu, GameOrMenu::InGame)
+            || self
+                .menu
+                .save_load()
+                .is_some_and(|sl| sl.origin() == SaveLoadOrigin::Pause);
+        on_screen && !self.game.is_over() && !self.game.is_won()
+    }
+
+    /// Saves the current game under `name` (used as both display name and
+    /// storage key). Fails with [`StorageError::Invalid`] when there is no
+    /// active game to save. The UI flow goes through `save_selected_slot`.
+    pub fn save(&mut self, name: &str) -> Result<(), StorageError> {
+        if !self.active_game() {
+            return Err(StorageError::Invalid("No active game to save".into()));
+        }
+        let saved = SavedGame::from_game(&self.game, name.to_string());
+        // Never persist a state that would fail validation on load.
+        saved.validate()?;
+        self.storage_mut()?.save(name, saved.to_json()?.as_bytes())
+    }
+
+    /// Saves the current game into the slot confirmed on the save/load
+    /// screen: fixed key `slotN`, user-chosen display name in the payload.
+    fn save_selected_slot(&mut self, display_name: &str) -> Result<(), StorageError> {
+        let Some(slot) = self.selected_slot() else {
+            return Err(StorageError::Invalid("No slot selected".into()));
+        };
+        if !self.active_game() {
+            return Err(StorageError::Invalid("No active game to save".into()));
+        }
+        let saved = SavedGame::from_game(&self.game, display_name.to_string());
+        // Never persist a state that would fail validation on load.
+        saved.validate()?;
+        // No other slot may hold this name or an identical game state.
+        self.other_slot_conflict(slot as usize, &saved)?;
+        self.storage_mut()?
+            .save(&Self::slot_key(slot as usize), saved.to_json()?.as_bytes())
+    }
+
+    /// Rejects a write that would duplicate another slot's name (case-
+    /// sensitive) or game state. The target slot is exempt: overwriting the
+    /// slot being written to is allowed.
+    fn other_slot_conflict(
+        &mut self,
+        target: usize,
+        saved: &SavedGame,
+    ) -> Result<(), StorageError> {
+        let storage = self.storage_mut()?;
+        for i in 0..SLOT_COUNT {
+            if i == target {
+                continue;
+            }
+            let Ok(bytes) = storage.load(&Self::slot_key(i)) else {
+                continue;
+            };
+            let Ok(other) = SavedGame::from_json(&String::from_utf8_lossy(&bytes)) else {
+                continue;
+            };
+            if other.validate().is_err() {
+                continue; // Unreadable or invalid slots cannot conflict.
+            }
+            if other.name == saved.name {
+                return Err(StorageError::Invalid(format!(
+                    "slot {} already has a save named {}",
+                    i + 1,
+                    saved.name
+                )));
+            }
+            if Self::same_state(&other, saved) {
+                return Err(StorageError::Invalid(format!(
+                    "slot {} already holds this exact game state",
+                    i + 1
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether two saves describe the same board position. The display name is
+    /// excluded on purpose: identical states must not exist under different
+    /// names either.
+    fn same_state(a: &SavedGame, b: &SavedGame) -> bool {
+        a.difficulty == b.difficulty
+            && a.width == b.width
+            && a.height == b.height
+            && a.snake == b.snake
+            && a.food == b.food
+            && a.direction == b.direction
+            && a.growth_pending == b.growth_pending
+            && a.growth_per_food == b.growth_per_food
+            && a.timestep_ms == b.timestep_ms
+    }
+
+    /// Loads the save called `name` and resumes it as an active game (paused).
+    pub fn load(&mut self, name: &str) -> Result<(), StorageError> {
+        // Reject names no backend can store, so every backend errors alike.
+        if name.is_empty() || name == "<Empty>" {
+            return Err(StorageError::Invalid(format!("invalid save name {name:?}")));
+        }
+        let bytes = self.storage_mut()?.load(name)?;
         let saved = SavedGame::from_json(&String::from_utf8_lossy(&bytes))?;
         // Reject impossible states before touching the live game.
         saved.validate()?;
@@ -209,22 +386,259 @@ impl GameWithMenu {
     }
 
     /// Deletes the save called `name`. Allowed from any screen.
-    pub fn delete_save(
-        &mut self,
-        storage: &mut dyn Storage,
-        name: &str,
-    ) -> Result<(), StorageError> {
-        storage.delete(name)
+    pub fn delete_save(&mut self, name: &str) -> Result<(), StorageError> {
+        self.storage_mut()?.delete(name)
+    }
+
+    // ------------------------------------------------------------------
+    // Save/load screens: slot bookkeeping, naming and preview.
+    // ------------------------------------------------------------------
+
+    /// The slot confirmed with Enter on the open save/load screen, if any.
+    fn selected_slot(&self) -> Option<u8> {
+        self.menu.save_load().and_then(|sl| sl.selected_slot())
+    }
+
+    /// Re-reads the fixed slots and updates their display names plus the
+    /// menu's filled flags. A slot counts as empty when missing, unreadable
+    /// or invalid.
+    fn refresh_slots(&mut self) {
+        let mut names: [Option<String>; SLOT_COUNT] = [const { None }; SLOT_COUNT];
+        if let Some(storage) = self.storage.as_deref_mut() {
+            for (i, name_slot) in names.iter_mut().enumerate() {
+                let key = Self::slot_key(i);
+                *name_slot = match storage.load(&key) {
+                    Ok(bytes) => SavedGame::from_json(&String::from_utf8_lossy(&bytes))
+                        .ok()
+                        .filter(|saved| saved.validate().is_ok())
+                        .map(|saved| saved.name),
+                    Err(_) => None,
+                };
+            }
+        }
+        // Compute the filled flags before moving `names` into the struct.
+        let filled = [names[0].is_some(), names[1].is_some(), names[2].is_some()];
+        self.slot_names = names;
+        // The menu only needs the filled flags while its screen is open.
+        self.menu.set_slots_filled(filled);
+    }
+
+    /// Refreshes the preview cache: in the slots column it shows the slot
+    /// under the cursor; once the cursor moves to the actions it keeps
+    /// showing the Enter-selected slot. Nothing is shown while a name prompt
+    /// or a confirmation question (Save/Load/Rename/Delete) is displayed, or
+    /// for empty/invalid slots.
+    fn update_preview(&mut self) {
+        let Some(sl) = self.menu.save_load() else {
+            self.preview = None;
+            return;
+        };
+        // The name prompt takes over the screen, so no preview while typing.
+        if self.name_prompt.is_some() {
+            self.preview = None;
+            return;
+        }
+        // No preview while a confirmation question is open.
+        if sl.question().is_some() {
+            self.preview = None;
+            return;
+        }
+        let Some(slot) = (if sl.section() != SaveLoadSection::Slots {
+            sl.selected_slot()
+        } else {
+            Some(sl.cursor())
+        }) else {
+            self.preview = None;
+            return;
+        };
+        if slot as usize >= SLOT_COUNT || self.slot_names[slot as usize].is_none() {
+            self.preview = None;
+            return;
+        }
+        let Some(storage) = self.storage.as_deref_mut() else {
+            self.preview = None;
+            return;
+        };
+        let key = Self::slot_key(slot as usize);
+        self.preview = match storage.load(&key) {
+            Ok(bytes) => SavedGame::from_json(&String::from_utf8_lossy(&bytes))
+                .ok()
+                .filter(|saved| saved.validate().is_ok()),
+            Err(_) => None,
+        };
+    }
+
+    /// Confirms the open name prompt with Enter: performs the pending Save or
+    /// Rename. An invalid name (rejected by [`SavedGame::validate`]) keeps the
+    /// prompt open with an error message so it can be corrected.
+    fn confirm_name(&mut self) {
+        let Some(name) = self.name_prompt.take() else {
+            return;
+        };
+        let Some(action) = self.naming_action.take() else {
+            // No pending action (prompt opened by a test seam): just close it.
+            return;
+        };
+        match action {
+            SaveLoadQuestion::Save => {
+                if let Err(e) = self.save_selected_slot(&name) {
+                    self.menu.set_message(Some(e.to_string()));
+                    // Keep the buffer open so the name can be corrected.
+                    self.name_prompt = Some(name);
+                } else {
+                    self.refresh_slots();
+                    self.menu.set_message(None);
+                }
+            }
+            SaveLoadQuestion::Rename => match self.rename_selected_slot(&name) {
+                Ok(()) => {
+                    self.refresh_slots();
+                    self.menu.set_message(None);
+                }
+                Err(e) => {
+                    self.menu.set_message(Some(e.to_string()));
+                    // Keep the buffer open so the name can be corrected.
+                    self.name_prompt = Some(name);
+                }
+            },
+            // Load/Delete never open a name prompt.
+            _ => {}
+        }
+        self.update_preview();
+    }
+
+    /// Renames the selected slot's save: load it, set the new name in the
+    /// payload and write it back under the same key.
+    fn rename_selected_slot(&mut self, new_name: &str) -> Result<(), StorageError> {
+        let Some(slot) = self.selected_slot() else {
+            return Err(StorageError::Invalid("no slot selected".into()));
+        };
+        let key = Self::slot_key(slot as usize);
+        // One mutable borrow of the storage for the whole read-modify-write.
+        let storage = self.storage_mut()?;
+        let bytes = storage.load(&key)?;
+        let mut saved = SavedGame::from_json(&String::from_utf8_lossy(&bytes))?;
+        // No other slot may already use this name (case-sensitive). Identical
+        // states cannot sit in two slots because saving rejects them.
+        for i in 0..SLOT_COUNT {
+            if i == slot as usize {
+                continue;
+            }
+            let Ok(other_bytes) = storage.load(&Self::slot_key(i)) else {
+                continue;
+            };
+            let Ok(other) = SavedGame::from_json(&String::from_utf8_lossy(&other_bytes)) else {
+                continue;
+            };
+            if other.validate().is_ok() && other.name == new_name {
+                return Err(StorageError::Invalid(format!(
+                    "slot {} already has a save named {}",
+                    i + 1,
+                    new_name
+                )));
+            }
+        }
+        saved.name = new_name.to_string();
+        // The renamed payload must still describe a valid save.
+        saved.validate()?;
+        storage.save(&key, saved.to_json()?.as_bytes())
+    }
+
+    /// The confirmation question text for the open screen state.
+    fn question_text(&self, question: SaveLoadQuestion) -> String {
+        let Some(slot) = self.selected_slot() else {
+            return String::new();
+        };
+        let name = self.slot_names[slot as usize]
+            .clone()
+            .unwrap_or_else(|| "<Empty>".to_string());
+        match question {
+            SaveLoadQuestion::Save => format!(
+                "Are you sure you want to save slot {}? If so enter a name (Max 11 characters).",
+                slot + 1
+            ),
+            SaveLoadQuestion::Load => {
+                format!("Are you sure you want to load save with name {name}?")
+            }
+            SaveLoadQuestion::Rename => format!(
+                "Are you sure you want to change the name of the save {name}? If so enter a new name (Max 11 characters)."
+            ),
+            SaveLoadQuestion::Delete => {
+                format!("Are you sure you want to delete save with name {name}?")
+            }
+        }
     }
 
     fn handle_menu_action(&mut self) {
-        match self.menu.enter_or_space_pressed() {
+        let action = self.menu.enter_or_space_pressed();
+        self.apply_menu_action(action);
+    }
+
+    fn apply_menu_action(&mut self, action: MenuAction) {
+        match action {
             MenuAction::NoOp => (),
             MenuAction::NewGame => {
                 self.game = SnakeGame::new(self.menu_difficulty());
                 self.game_or_menu = GameOrMenu::InGame;
             }
+            MenuAction::OpenSaveLoad(mode, origin) => {
+                // From the pause screen we park in InMainMenu so the save/load
+                // screen is drawn; CloseSaveLoad restores the paused game.
+                self.game_or_menu = GameOrMenu::InMainMenu;
+                self.menu.open_save_load(mode, origin);
+                self.refresh_slots();
+            }
+            MenuAction::StartNaming(kind) => {
+                // Rename pre-fills the current name; Save starts empty.
+                let prefilled = if kind == SaveLoadQuestion::Rename {
+                    self.selected_slot()
+                        .and_then(|slot| self.slot_names[slot as usize].clone())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                self.name_prompt = Some(prefilled);
+                self.naming_action = Some(kind);
+            }
+            MenuAction::DoLoad => match self.selected_slot() {
+                None => self.menu.set_message(Some("select a slot first".into())),
+                Some(slot) => {
+                    let key = Self::slot_key(slot as usize);
+                    // load() already switched to the (paused) game.
+                    match self.load(&key) {
+                        Ok(()) => self.menu.close_save_load(),
+                        Err(e) => self.menu.set_message(Some(e.to_string())),
+                    }
+                }
+            },
+            MenuAction::DoDelete => match self.selected_slot() {
+                None => self.menu.set_message(Some("select a slot first".into())),
+                Some(slot) => {
+                    let key = Self::slot_key(slot as usize);
+                    match self.delete_save(&key) {
+                        Ok(()) => {
+                            self.refresh_slots();
+                            self.menu.set_message(None);
+                        }
+                        Err(e) => self.menu.set_message(Some(e.to_string())),
+                    }
+                }
+            },
+            MenuAction::CloseSaveLoad => {
+                let origin = self
+                    .menu
+                    .save_load()
+                    .map_or(SaveLoadOrigin::MainMenu, |sl| sl.origin());
+                self.menu.close_save_load();
+                if origin == SaveLoadOrigin::MainMenu {
+                    self.game_or_menu = GameOrMenu::InMainMenu;
+                }
+                // From the pause screen we simply stay in the (still paused) game.
+            }
         }
+        // Keep the preview in sync with whatever the action changed: a
+        // question opening or closing, a slot's contents, or leaving the screen.
+        self.update_preview();
     }
 
     fn menu_difficulty(&self) -> GameDifficulty {
@@ -261,15 +675,34 @@ impl GameWithMenu {
                     );
                 }
 
-                if self.game.is_paused() {
+                if self.on_pause_screen() {
+                    // Pause screen: save/load options centered, resume hint below.
+                    let options = self.menu.pause_options();
+                    let gap = text_gap as usize;
+                    let span = (options.len() - 1) * gap;
+                    for (i, option) in options.iter().enumerate() {
+                        let color_rgb = if i == self.menu.pause_selected() as usize {
+                            selected_color
+                        } else {
+                            unselected_color
+                        };
+                        frame.draw_text(
+                            option,
+                            color_rgb,
+                            frame.width() / 2,
+                            frame.height() / 2 - span / 2 + i * gap,
+                            text_size as f32,
+                        );
+                    }
                     frame.draw_text(
-                        "Paused",
+                        "Press space to resume",
                         (255, 255, 255),
                         frame.width() / 2,
-                        frame.height() / 2,
-                        25.,
+                        frame.height() / 2 + span / 2 + gap,
+                        10f32,
                     );
                 }
+
                 draw_snake_square(
                     frame,
                     (255, 0, 0),
@@ -328,8 +761,18 @@ impl GameWithMenu {
                 }
             }
             GameOrMenu::InMainMenu => {
-                for (i, current_selected_option) in self.menu.all_possibilities().iter().enumerate()
-                {
+                if self.menu.menu_type() == MenuType::SaveLoad {
+                    self.draw_save_load_screen(frame);
+                    return;
+                }
+
+                let options = self.menu.all_possibilities();
+                // Center the option list vertically on the frame: the first
+                // option starts half a span above center so the whole list is
+                // balanced around it instead of hanging below.
+                let gap = text_gap as usize;
+                let span = (options.len() - 1) * gap;
+                for (i, option) in options.iter().enumerate() {
                     let color_rgb = if i == self.menu.selected_option() as usize {
                         selected_color
                     } else {
@@ -337,17 +780,226 @@ impl GameWithMenu {
                     };
 
                     frame.draw_text(
-                        current_selected_option,
+                        option,
                         color_rgb,
                         frame.width() / 2,
-                        frame.height() / 2 + ((i as u8) * text_gap) as usize,
+                        frame.height() / 2 - span / 2 + i * gap,
                         text_size as f32,
                     );
                 }
             }
         }
     }
+
+    /// Draws the save/load screen: title, slot column (left), action column
+    /// (right), Back at bottom center, and — while the cursor sits on a filled
+    /// slot — a scaled preview of that save between the two columns.
+    fn draw_save_load_screen<T: DrawableOn>(&self, frame: &mut T) {
+        let Some(sl) = self.menu.save_load() else {
+            return;
+        };
+
+        // This screen is denser than the main menu, so it uses half its text size.
+        let text_size: u8 = 25;
+        let gap = (text_size + 10) as usize;
+        let w = frame.width();
+        let h = frame.height();
+
+        let selected_color = (255, 255, 0);
+        let unselected_color = (255, 255, 255);
+
+        // Title at double the screen's base size (both frontends already render
+        // menu text bold, so only the size carries the emphasis).
+        frame.draw_text(
+            sl.mode().title(),
+            unselected_color,
+            w / 2,
+            text_size as usize + 5,
+            (text_size * 2) as f32,
+        );
+
+        // Slot column: left quarter, vertically centered.
+        let span = (SLOT_COUNT - 1) * gap;
+        for i in 0..SLOT_COUNT {
+            let label = self.slot_names[i]
+                .clone()
+                .unwrap_or_else(|| "<Empty>".to_string());
+            // The cursor row and the Enter-selected slot both stay highlighted.
+            let highlighted = (sl.section() == SaveLoadSection::Slots && sl.cursor() == i as u8)
+                || sl.selected_slot() == Some(i as u8);
+            frame.draw_text(
+                &label,
+                if highlighted {
+                    selected_color
+                } else {
+                    unselected_color
+                },
+                w / 4,
+                h / 2 - span / 2 + i * gap,
+                text_size as f32,
+            );
+        }
+
+        // Action column: right quarter, vertically centered (Back is separate).
+        let actions = [sl.mode().primary_action(), "Rename", "Delete"];
+        for (i, action) in actions.iter().enumerate() {
+            let highlighted = sl.section() == SaveLoadSection::Actions && sl.cursor() == i as u8;
+            frame.draw_text(
+                action,
+                if highlighted {
+                    selected_color
+                } else {
+                    unselected_color
+                },
+                3 * w / 4,
+                h / 2 - span / 2 + i * gap,
+                text_size as f32,
+            );
+        }
+
+        // Back: bottom center (the actions column's last entry, index 3).
+        let back_highlighted = sl.section() == SaveLoadSection::Actions && sl.cursor() == 3;
+        frame.draw_text(
+            "Back",
+            if back_highlighted {
+                selected_color
+            } else {
+                unselected_color
+            },
+            w / 2,
+            h - text_size as usize,
+            text_size as f32,
+        );
+
+        // Preview of the selected slot, between the two columns. Hidden while
+        // a confirmation question or a name prompt is displayed.
+        if let Some(saved) = &self.preview
+            && self.name_prompt.is_none()
+        {
+            Self::draw_preview(frame, saved, (w / 2 - w / 8, h / 2 - h / 4), (w / 4, h / 2));
+            frame.draw_text(
+                &format!("{:?}", saved.difficulty),
+                unselected_color,
+                w / 2,
+                h / 2 - h / 4 - text_size as usize,
+                text_size as f32,
+            );
+        }
+
+        // The question (or name prompt) sits below the slot/action columns,
+        // which end at h/2 + span/2, so it never overlaps them; the answers
+        // or hint line go one gap further down.
+        let qy = h / 2 + span / 2 + gap;
+        let ay = qy + gap;
+
+        // Open name prompt: replaces the question area while typing. The
+        // trailing underscore is a text cursor so typed letters are visible.
+        if let Some(buffer) = &self.name_prompt {
+            frame.draw_text(
+                &format!("Name: {}_", buffer),
+                selected_color,
+                w / 2,
+                qy,
+                text_size as f32,
+            );
+            frame.draw_text(
+                "Enter confirms the name, Esc cancels",
+                unselected_color,
+                w / 2,
+                ay,
+                (text_size / 2) as f32,
+            );
+        } else if let Some(question) = sl.question() {
+            frame.draw_text(
+                &self.question_text(question),
+                unselected_color,
+                w / 2,
+                qy,
+                text_size as f32,
+            );
+            frame.draw_text(
+                "No",
+                if !sl.answer_yes() {
+                    selected_color
+                } else {
+                    unselected_color
+                },
+                w / 2 - 60,
+                ay,
+                text_size as f32,
+            );
+            frame.draw_text(
+                "Yes",
+                if sl.answer_yes() {
+                    selected_color
+                } else {
+                    unselected_color
+                },
+                w / 2 + 60,
+                ay,
+                text_size as f32,
+            );
+        }
+
+        // Transient error/guard line above Back.
+        if let Some(message) = sl.message() {
+            frame.draw_text(
+                message,
+                (255, 0, 0),
+                w / 2,
+                h - text_size as usize * 3,
+                text_size as f32,
+            );
+        }
+    }
+
+    /// Draws a saved state scaled into `box_size` at `top_left`: the snake and
+    /// food on a grid with one line around every cell, so each square is clearly
+    /// distinguishable.
+    fn draw_preview<T: DrawableOn>(
+        frame: &mut T,
+        saved: &SavedGame,
+        top_left: (usize, usize),
+        box_size: (usize, usize),
+    ) {
+        let (bw, bh) = (saved.width, saved.height);
+        if bw == 0 || bh == 0 {
+            return;
+        }
+        // Largest square cell that fits the whole board in the box.
+        let cell = (box_size.0 / bw).min(box_size.1 / bh).max(1);
+        let grid_w = cell * bw;
+        let grid_h = cell * bh;
+        // Center the grid inside the box (boards may not be square).
+        let ox = top_left.0 + (box_size.0 - grid_w) / 2;
+        let oy = top_left.1 + (box_size.1 - grid_h) / 2;
+
+        // One thin line past each row and column outlines every cell.
+        for x in 0..=bw {
+            frame.fill_rectangle((1, grid_h), (128, 128, 128), (ox + x * cell, oy));
+        }
+        for y in 0..=bh {
+            frame.fill_rectangle((grid_w, 1), (128, 128, 128), (ox, oy + y * cell));
+        }
+
+        // Snake body and food on top of the grid, inset so their outline shows.
+        let inset = cell.saturating_sub(2).max(1);
+        for &(x, y) in &saved.snake {
+            frame.fill_rectangle(
+                (inset, inset),
+                (0, 255, 0),
+                (ox + x * cell + 1, oy + y * cell + 1),
+            );
+        }
+        let (fx, fy) = saved.food;
+        frame.fill_rectangle(
+            (inset, inset),
+            (255, 0, 0),
+            (ox + fx * cell + 1, oy + fy * cell + 1),
+        );
+    }
 }
+
 // Test-only seams: the tests live in a separate module and cannot touch the
 // private fields directly. These methods exist only in test builds.
 #[cfg(test)]
@@ -383,6 +1035,11 @@ impl GameWithMenu {
     /// The current name-prompt buffer, if a prompt is open.
     pub fn name_prompt_buffer(&self) -> Option<&str> {
         self.name_prompt.as_deref()
+    }
+
+    /// Raw bytes stored under `name` in the attached backend (test seam).
+    pub fn stored_bytes(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.storage.as_deref_mut().and_then(|s| s.load(name).ok())
     }
 }
 

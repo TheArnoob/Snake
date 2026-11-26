@@ -219,7 +219,6 @@ impl SnakeLogic {
         self.growth_per_food
     }
 
-
     fn random_square(width: usize, height: usize) -> (usize, usize) {
         let square_x = rand::rng().random_range(0..width);
         let square_y = rand::rng().random_range(0..height);
@@ -262,10 +261,7 @@ impl SnakeLogic {
         self.can_change_direction
     }
 
-    pub fn set_position_snake(
-        &mut self,
-        snake: impl IntoIterator<Item = (usize, usize)>,
-    ) {
+    pub fn set_position_snake(&mut self, snake: impl IntoIterator<Item = (usize, usize)>) {
         self.position_snake = snake.into_iter().collect();
     }
 

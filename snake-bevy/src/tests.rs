@@ -1,5 +1,6 @@
 use crate::*;
 use bevy::asset::AssetApp;
+use snake_game::save::MemoryStorage;
 
 ////////////////////////////////////////////////////////////// Mesh asset drop (old AssetId-only pattern)
 /// Old pattern: keep only an `AssetId`. Once no entity references the mesh,
@@ -11,17 +12,21 @@ fn mesh_id_stale() {
     app.add_plugins(AssetPlugin::default());
     app.init_asset::<Mesh>();
 
-    let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Rectangle::new(48., 24.));
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .add(Rectangle::new(48., 24.));
     let id = handle.id();
     drop(handle); // no strong references left
 
     app.update(); // track_assets processes the drop
 
-    assert!(app
-        .world_mut()
-        .resource_mut::<Assets<Mesh>>()
-        .get_strong_handle(id)
-        .is_none());
+    assert!(
+        app.world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .get_strong_handle(id)
+            .is_none()
+    );
 }
 
 ////////////////////////////////////////////////////////////// Rectangle entity reuse across sizes
@@ -43,20 +48,17 @@ fn draw_rect_test(
         ),
         Without<Text2d>,
     >,
-    text_query: Query<(
-        &mut Transform,
-        &mut Visibility,
-        &mut TextColor,
-        &mut Text2d,
-        &mut TextFont,
-    ),
-    Without<MeshMaterial2d<ColorMaterial>>>,
+    text_query: TextQuery<'_, '_, '_, '_, '_, '_, '_>,
 ) {
     let mut buffer = Vec::new();
     buffer.append(&mut entities.used_rects);
     entities.unused_rects.append(&mut buffer);
 
-    let size = if counter.0 % 2 == 0 { (48usize, 24) } else { (49, 25) };
+    let size = if counter.0.is_multiple_of(2) {
+        (48usize, 24)
+    } else {
+        (49, 25)
+    };
     counter.0 += 1;
 
     let mut frame = Frame {
@@ -106,16 +108,16 @@ fn draw_text_once(
         ),
         Without<Text2d>,
     >,
-    text_query: Query<(
-        &mut Transform,
-        &mut Visibility,
-        &mut TextColor,
-        &mut Text2d,
-        &mut TextFont,
-    ),
-    Without<MeshMaterial2d<ColorMaterial>>>,
+    text_query: TextQuery<'_, '_, '_, '_, '_, '_, '_>,
 ) {
-    let mut frame = Frame { commands, meshes, materials, entities, rect_query, text_query };
+    let mut frame = Frame {
+        commands,
+        meshes,
+        materials,
+        entities,
+        rect_query,
+        text_query,
+    };
     frame.draw_text("hi", (0, 255, 0), 100, 50, 25.);
 }
 
@@ -166,21 +168,21 @@ fn draw_one(
         ),
         Without<Text2d>,
     >,
-    text_query: Query<(
-        &mut Transform,
-        &mut Visibility,
-        &mut TextColor,
-        &mut Text2d,
-        &mut TextFont,
-    ),
-    Without<MeshMaterial2d<ColorMaterial>>>,
+    text_query: TextQuery<'_, '_, '_, '_, '_, '_, '_>,
 ) {
     // Same recycling as `draw_frame`: everything used last frame is available again.
     let mut buffer = Vec::new();
     buffer.append(&mut entities.used_text);
     entities.unused_text.append(&mut buffer);
 
-    let mut frame = Frame { commands, meshes, materials, entities, rect_query, text_query };
+    let mut frame = Frame {
+        commands,
+        meshes,
+        materials,
+        entities,
+        rect_query,
+        text_query,
+    };
     frame.draw_text(&args.text, (0, 255, 0), 10, 10, args.size);
 }
 
@@ -193,7 +195,10 @@ fn text_reuse_size() {
     app.init_asset::<Mesh>();
     app.init_asset::<ColorMaterial>();
     app.init_resource::<Entities>();
-    app.insert_resource(DrawArgs { text: "aa".into(), size: 25. });
+    app.insert_resource(DrawArgs {
+        text: "aa".into(),
+        size: 25.,
+    });
     app.add_systems(Update, draw_one);
 
     // First frame spawns the entity at size 25 / 1.2.
@@ -214,4 +219,45 @@ fn text_reuse_size() {
     let (text, font) = query.iter(app.world()).next().expect("no text entity");
     assert_eq!(text.0, "bb");
     assert_eq!(font.font_size, 10. / 1.2);
+}
+
+////////////////////////////////////////////////////////////// Stale preview pixels
+/// A frame that draws fewer rectangles than the previous one must hide the
+/// leftovers: hovering off a filled slot leaves no stale preview behind.
+#[test]
+fn stale_preview_hidden() {
+    let mut gwm = GameWithMenu::default();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.enter_pressed(); // start a game from the main menu
+    assert!(gwm.save("slot1").is_ok());
+
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_plugins(AssetPlugin::default());
+    app.init_asset::<Mesh>();
+    app.init_asset::<ColorMaterial>();
+    app.init_resource::<Entities>();
+    app.insert_resource(GameWithMenuResource(gwm));
+    app.add_systems(Update, draw_frame);
+
+    // Frame 1: save screen with the cursor on filled slot 1 -> preview drawn.
+    {
+        let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+        gwm.0.space_pressed(); // pause
+        gwm.0.enter_pressed(); // open the save screen
+    }
+    app.update();
+    assert!(!app.world().resource::<Entities>().used_rects.is_empty());
+
+    // Frame 2: cursor moves to empty slot 2 -> no preview, no rectangles.
+    app.world_mut()
+        .resource_mut::<GameWithMenuResource>()
+        .0
+        .down_pressed();
+    app.update();
+
+    let mut vis = app.world_mut().query::<(&Visibility, &Mesh2d)>();
+    for (v, _) in vis.iter(app.world()) {
+        assert!(matches!(*v, Visibility::Hidden));
+    }
 }

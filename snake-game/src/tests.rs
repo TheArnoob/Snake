@@ -7,7 +7,8 @@ use crate::{
     game::GameDifficulty,
     game_with_menu::{GameOrMenu, GameWithMenu, draw_snake_square},
     internal::GameResult,
-    menu::SelectedOption,
+    menu::{MenuType, SaveLoadSection, SelectedOption, SelectedSetting},
+    save,
     snakelogic::SnakeLogic,
     traits::DrawableOn,
 };
@@ -630,17 +631,15 @@ fn all() {
     option.next_selection();
     assert_eq!(option, SelectedOption::Settings);
     option.next_selection();
-    assert_eq!(option, SelectedOption::NewGame);
+    assert_eq!(option, SelectedOption::LoadGame);
     option.next_selection();
+    assert_eq!(option, SelectedOption::NewGame);
+    option.previous_selection();
+    assert_eq!(option, SelectedOption::LoadGame);
+    option.previous_selection();
     assert_eq!(option, SelectedOption::Settings);
     option.previous_selection();
     assert_eq!(option, SelectedOption::NewGame);
-    option.previous_selection();
-    assert_eq!(option, SelectedOption::Settings);
-    option.previous_selection();
-    assert_eq!(option, SelectedOption::NewGame);
-    option.previous_selection();
-    assert_eq!(option, SelectedOption::Settings);
 }
 
 ////////////////////////////////////////////////////////////// GameWithMenu input routing
@@ -648,10 +647,11 @@ fn all() {
 fn up_test() {
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
+    // Up from the first option wraps to the last one (LoadGame).
     game_with_menu.up_pressed();
     assert_eq!(
         game_with_menu.menu().selected_option(),
-        SelectedOption::Settings as u8
+        SelectedOption::LoadGame as u8
     );
 
     game_with_menu.set_game_or_menu(GameOrMenu::InGame);
@@ -718,13 +718,54 @@ fn enter_or_space_test() {
     game_with_menu.enter_pressed();
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InGame);
 
-    // In an ongoing game both keys toggle pause.
+    // In an ongoing game Space toggles pause; Enter on the pause screen
+    // picks a save/load option instead of resuming.
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     game_with_menu.space_pressed();
     assert!(game_with_menu.game().is_paused());
     game_with_menu.enter_pressed();
-    assert!(!game_with_menu.game().is_paused());
+    assert_eq!(game_with_menu.menu().menu_type(), MenuType::SaveLoad);
+    assert!(game_with_menu.game().is_paused());
+}
+
+#[test]
+fn enter_on_difficulty() {
+    // Enter/Space on the Difficulty row no longer changes it (left/right do).
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    game_with_menu.down_pressed(); // select "Settings" in the main menu
+    game_with_menu.enter_pressed(); // open the settings menu
+    assert_eq!(game_with_menu.menu().menu_type(), MenuType::SettingsMenu);
+
+    let before = game_with_menu.menu().settings().difficulty();
+    game_with_menu.enter_pressed();
+    assert_eq!(game_with_menu.menu().settings().difficulty(), before);
+    game_with_menu.space_pressed();
+    assert_eq!(game_with_menu.menu().settings().difficulty(), before);
+    // Still in the settings menu (Enter did not leave it).
+    assert_eq!(game_with_menu.menu().menu_type(), MenuType::SettingsMenu);
+
+    // Left/right still cycle the difficulty.
+    game_with_menu.right_pressed();
+    assert_ne!(game_with_menu.menu().settings().difficulty(), before);
+}
+
+#[test]
+fn arrows_on_back() {
+    // Left/right on the Back row do nothing (only Difficulty reacts).
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    game_with_menu.down_pressed();
+    game_with_menu.enter_pressed(); // settings menu, Difficulty selected by default
+    game_with_menu.down_pressed(); // move to Back
+    assert_eq!(
+        game_with_menu.menu().selected_setting(),
+        SelectedSetting::Back
+    );
+
+    let before = game_with_menu.menu().settings().difficulty();
+    game_with_menu.left_pressed();
+    game_with_menu.right_pressed();
+    assert_eq!(game_with_menu.menu().settings().difficulty(), before);
 }
 
 /// Drives a fresh in-game snake into a wall until it is game over.
@@ -787,6 +828,37 @@ impl DrawableOn for RecordingFrame {
     ) {
         self.rects.push((top_left, size));
     }
+}
+
+#[test]
+fn prompt_drawn() {
+    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    // Enter the save/load screen from the main menu (NewGame -> Load game).
+    game_with_menu.down_pressed();
+    game_with_menu.down_pressed();
+    game_with_menu.enter_pressed();
+    assert_eq!(game_with_menu.menu().menu_type(), MenuType::SaveLoad);
+
+    // Open a name prompt and type into it: the buffer must be drawn.
+    game_with_menu.open_name_prompt();
+    game_with_menu.input_char('a');
+    game_with_menu.input_char('b');
+
+    let (width, height) = (1220usize, 620usize);
+    let mut frame = RecordingFrame {
+        width,
+        height,
+        rects: Vec::new(),
+        texts: Vec::new(),
+    };
+    game_with_menu.draw(&mut frame);
+
+    assert!(
+        frame
+            .texts
+            .iter()
+            .any(|(text, _, _, _)| text == "Name: ab_")
+    );
 }
 
 #[test]
@@ -888,6 +960,31 @@ fn over_msg_fits() {
     }
 }
 
+#[test]
+fn menu_centered() {
+    // The option list is balanced around the frame's vertical center.
+    let game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let height: usize = 620usize;
+    let mut frame = RecordingFrame {
+        width: 1220,
+        height,
+        rects: Vec::new(),
+        texts: Vec::new(),
+    };
+    game_with_menu.draw(&mut frame);
+
+    let ys: Vec<usize> = frame.texts.iter().map(|(_, _, y, _)| *y).collect();
+    assert_eq!(ys.len(), 3, "expected the three main-menu options");
+    let (first, last) = (ys[0], ys[ys.len() - 1]);
+    assert!(
+        first < height / 2 && last > height / 2,
+        "list does not straddle the center: {ys:?}"
+    );
+    // The list's midpoint sits on the frame center (±1 px of integer division).
+    let mid = (first as i32 + last as i32) / 2;
+    assert!((mid - (height / 2) as i32).abs() <= 1);
+}
+
 ////////////////////////////////////////////////////////////// Save-name prompt input
 #[test]
 fn name_prompt_closed_by_default() {
@@ -916,7 +1013,7 @@ fn name_prompt_filters_and_caps() {
         game_with_menu.input_char('x');
     }
     let buffer = game_with_menu.name_prompt_buffer().unwrap();
-    assert_eq!(buffer.len(), GameWithMenu::MAX_NAME_LENGTH);
+    assert_eq!(buffer.len(), save::MAX_NAME_LENGTH);
 }
 
 #[test]
@@ -950,21 +1047,27 @@ fn armed_game() -> GameWithMenu {
 
 #[test]
 fn save_roundtrip() {
+    // Two independent games share one backend through a temp directory.
+    let dir = std::env::temp_dir().join(format!("snake-save-rt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut storage = FileStorage::with_dir(dir.clone());
+
     let mut game = armed_game();
-    let mut storage = MemoryStorage::default();
-    assert!(game.save(&mut storage, "slot1").is_ok());
+    game.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    assert!(game.save("slot1").is_ok());
 
     // The stored bytes parse back to the exact snapshot.
-    let saved = SavedGame::from_game(&game.game());
+    let saved = SavedGame::from_game(game.game(), "slot1".to_string());
     let raw = storage.load("slot1").unwrap();
     assert_eq!(
         SavedGame::from_json(&String::from_utf8_lossy(&raw)).unwrap(),
         saved
     );
 
-    // And restoring it reproduces every gameplay field.
+    // And restoring it in a second game reproduces every gameplay field.
     let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
-    assert!(loaded.load(&mut storage, "slot1").is_ok());
+    loaded.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    assert!(loaded.load("slot1").is_ok());
     assert_eq!(loaded.game_or_menu(), GameOrMenu::InGame);
     assert_eq!(*loaded.game().snake(), *game.game().snake());
     assert_eq!(loaded.game().food(), game.game().food());
@@ -976,67 +1079,318 @@ fn save_roundtrip() {
         (game.game().width(), game.game().height())
     );
     assert_eq!(loaded.game().timestep(), game.game().timestep());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn no_save_in_menu() {
-    let mut storage = MemoryStorage::default();
-
     // Main menu: there is no active game to save.
     let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
-    assert!(matches!(
-        gwm.save(&mut storage, "slot1"),
-        Err(StorageError::Invalid(_))
-    ));
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    assert!(matches!(gwm.save("slot1"), Err(StorageError::Invalid(_))));
 
     // A finished game cannot be saved either.
     let mut over = armed_game();
+    over.attach_storage(Box::new(MemoryStorage::default()));
     drive_into_wall(&mut over);
     assert!(over.game().is_over());
-    assert!(matches!(
-        over.save(&mut storage, "slot1"),
-        Err(StorageError::Invalid(_))
-    ));
+    assert!(matches!(over.save("slot1"), Err(StorageError::Invalid(_))));
 
     // Nothing was written in either case.
-    assert!(matches!(
-        gwm.load(&mut storage, "slot1"),
-        Err(StorageError::NotFound)
-    ));
+    assert!(matches!(gwm.load("slot1"), Err(StorageError::NotFound)));
+}
+
+#[test]
+fn save_from_pause() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    // Start a game, pause it and open the save/load screen from the pause screen.
+    gwm.enter_pressed();
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::SaveLoad);
+
+    // Select slot 1, confirm Save, answer Yes, type a name and confirm it.
+    gwm.enter_pressed();
+    gwm.right_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed();
+    for c in "abc".chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed();
+
+    // The save lands under the slot's fixed key, named by the user.
+    assert_eq!(gwm.slot_names()[0].as_deref(), Some("abc"));
+    assert!(gwm.stored_bytes("slot1").is_some());
+    assert!(gwm.stored_bytes("abc").is_none());
+}
+
+/// From an open save screen with the target slot under the cursor (no prompt
+/// or question open): make sure it is selected, confirm Save -> Yes, type
+/// `name`, confirm.
+fn confirm_save_name(gwm: &mut GameWithMenu, name: &str) {
+    // Enter selects the slot under the cursor — unless it is already
+    // selected, in which case Enter would deselect it (toggle).
+    let needs_select = gwm.menu().save_load().is_some_and(|sl| {
+        sl.section() == SaveLoadSection::Slots && sl.selected_slot() != Some(sl.cursor())
+    });
+    if needs_select {
+        gwm.enter_pressed(); // Select the slot under the cursor.
+    }
+    gwm.right_pressed(); // Actions column (the switch keeps the cursor index).
+    // Walk back up to "Save" if the cursor landed on a later action.
+    loop {
+        let on_later_action = gwm
+            .menu()
+            .save_load()
+            .is_some_and(|sl| sl.section() == SaveLoadSection::Actions && sl.cursor() != 0);
+        if !on_later_action {
+            break;
+        }
+        gwm.up_pressed();
+    }
+    gwm.enter_pressed(); // Open the Save question.
+    gwm.down_pressed(); // Highlight Yes.
+    gwm.enter_pressed(); // Confirm: the name prompt opens empty.
+    for c in name.chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed(); // Confirm the name.
+}
+
+#[test]
+fn duplicate_name_rejected() {
+    let mut gwm = armed_game();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    // Slot 1 already holds a save named "slot1".
+    assert!(gwm.save("slot1").is_ok());
+
+    // Move the snake so the live state differs from slot 1's.
+    let ts = gwm.game().timestep();
+    gwm.update(web_time::Instant::now() + ts * 2);
+
+    // Open the save screen and put the cursor on slot 2.
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+
+    // Saving under a name another slot already uses is rejected...
+    confirm_save_name(&mut gwm, "slot1");
+    assert_eq!(gwm.slot_names()[1], None);
+    assert!(gwm.stored_bytes("slot2").is_none());
+    let msg = gwm.menu().save_load().unwrap().message().unwrap();
+    assert!(msg.contains("slot1"));
+
+    // ...but a different case is a different name and goes through.
+    gwm.escape_pressed(); // Cancel the stuck prompt (cursor stays on slot 2).
+    confirm_save_name(&mut gwm, "Slot1");
+    assert_eq!(gwm.slot_names()[1].as_deref(), Some("Slot1"));
+}
+
+#[test]
+fn identical_state_rejected() {
+    let mut gwm = armed_game();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    // Slot 1 holds the current game state under its own name.
+    assert!(gwm.save("slot1").is_ok());
+
+    // Saving that very same live state into slot 2 is rejected, even though
+    // the name differs.
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+    confirm_save_name(&mut gwm, "two");
+
+    assert_eq!(gwm.slot_names()[1], None);
+    assert!(gwm.stored_bytes("slot2").is_none());
+    let msg = gwm.menu().save_load().unwrap().message().unwrap();
+    assert!(msg.contains("state"));
+}
+
+#[test]
+fn rename_duplicate_name_rejected() {
+    let mut gwm = armed_game();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    assert!(gwm.save("slot1").is_ok()); // slot 1 named "slot1"
+
+    // Move the snake and save a different state into slot 2.
+    let ts = gwm.game().timestep();
+    gwm.update(web_time::Instant::now() + ts * 2);
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed(); // cursor on slot 2
+    confirm_save_name(&mut gwm, "two");
+    assert_eq!(gwm.slot_names()[1].as_deref(), Some("two"));
+
+    // Renaming slot 2 to slot 1's name is rejected...
+    gwm.right_pressed(); // actions column: cursor 1 = Rename
+    gwm.enter_pressed(); // open the Rename question
+    gwm.down_pressed(); // highlight Yes
+    gwm.enter_pressed(); // prompt opens pre-filled with "two"
+    for _ in 0..3 {
+        gwm.backspace_pressed();
+    }
+    for c in "slot1".chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed(); // confirm -> rejected
+    assert_eq!(gwm.slot_names()[1].as_deref(), Some("two")); // unchanged
+    let raw = gwm.stored_bytes("slot2").unwrap();
+    assert_eq!(
+        SavedGame::from_json(&String::from_utf8_lossy(&raw))
+            .unwrap()
+            .name,
+        "two"
+    );
+    let msg = gwm.menu().save_load().unwrap().message().unwrap();
+    assert!(msg.contains("slot1"));
+
+    // ...but renaming to a free name goes through.
+    gwm.escape_pressed(); // cancel the stuck prompt (cursor back on slot 2)
+    gwm.right_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed();
+    for _ in 0..3 {
+        gwm.backspace_pressed();
+    }
+    for c in "three".chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed();
+    assert_eq!(gwm.slot_names()[1].as_deref(), Some("three"));
+}
+
+#[test]
+fn deselect_slot() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.enter_pressed(); // start a game from the main menu
+    assert!(gwm.save("slot1").is_ok());
+
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen (cursor on slot 1)
+
+    gwm.enter_pressed(); // select slot 1
+    assert_eq!(gwm.menu().save_load().unwrap().selected_slot(), Some(0));
+
+    // Enter again on the already selected slot deselects it.
+    gwm.enter_pressed();
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.selected_slot(), None);
+    assert!(sl.message().is_none());
+
+    // Actions guard against a missing selection after deselection.
+    gwm.right_pressed(); // actions column: cursor on "Save"
+    gwm.enter_pressed();
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.message(), Some("select a slot first"));
+
+    // Selecting another slot still works.
+    gwm.left_pressed(); // back to the slots column
+    gwm.down_pressed(); // cursor to slot 2
+    gwm.enter_pressed();
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.selected_slot(), Some(1));
+    assert!(sl.message().is_none());
+}
+
+#[test]
+fn question_arrow_actions() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.enter_pressed(); // start a game from the main menu
+    assert!(gwm.save("slot1").is_ok());
+
+    // Pause, open the save screen and select the filled slot.
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    gwm.enter_pressed(); // select the slot under the cursor (slot 1)
+    gwm.right_pressed(); // actions column: cursor on "Save"
+    gwm.enter_pressed(); // open the Save question
+
+    let sl = gwm.menu().save_load().unwrap();
+    assert!(sl.question().is_some());
+    assert_eq!(sl.section(), SaveLoadSection::Actions);
+    assert_eq!(sl.cursor(), 0);
+    assert!(!sl.answer_yes());
+
+    // Left/right must not move the cursor while a question is open...
+    gwm.left_pressed();
+    gwm.right_pressed();
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.section(), SaveLoadSection::Actions);
+    assert_eq!(sl.cursor(), 0);
+
+    // ...but every arrow cycles the highlighted answer.
+    gwm.right_pressed();
+    assert!(gwm.menu().save_load().unwrap().answer_yes());
+    gwm.left_pressed();
+    assert!(!gwm.menu().save_load().unwrap().answer_yes());
+    gwm.down_pressed();
+    assert!(gwm.menu().save_load().unwrap().answer_yes());
+    gwm.up_pressed();
+    assert!(!gwm.menu().save_load().unwrap().answer_yes());
+}
+
+#[test]
+fn preview_hidden_while_question_open() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.enter_pressed(); // start a game from the main menu
+    assert!(gwm.save("slot1").is_ok());
+
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen (cursor on filled slot 1)
+    assert!(gwm.preview().is_some());
+
+    gwm.enter_pressed(); // select the slot under the cursor
+    gwm.right_pressed(); // actions column: cursor on "Save"
+    assert!(gwm.preview().is_some());
+
+    gwm.enter_pressed(); // open the Save question
+    let sl = gwm.menu().save_load().unwrap();
+    assert!(sl.question().is_some());
+    // The preview is hidden while a question is displayed.
+    assert!(gwm.preview().is_none());
+
+    // Answering No closes the question and brings the preview back.
+    gwm.enter_pressed();
+    let sl = gwm.menu().save_load().unwrap();
+    assert!(sl.question().is_none());
+    assert!(gwm.preview().is_some());
 }
 
 #[test]
 fn load_from_menu() {
+    // The two games share one backend through a temp directory.
+    let dir = std::env::temp_dir().join(format!("snake-save-lfm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
     let mut game = armed_game();
-    let mut storage = MemoryStorage::default();
-    assert!(game.save(&mut storage, "slot1").is_ok());
+    game.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    assert!(game.save("slot1").is_ok());
 
     // Loading is allowed from the main menu: it resumes the saved game.
     let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     assert_eq!(gwm.game_or_menu(), GameOrMenu::InMainMenu);
-    assert!(gwm.load(&mut storage, "slot1").is_ok());
+    assert!(gwm.load("slot1").is_ok());
     assert_eq!(gwm.game_or_menu(), GameOrMenu::InGame);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn delete_save() {
-    let mut game = armed_game();
-    let mut storage = MemoryStorage::default();
-    assert!(game.save(&mut storage, "slot1").is_ok());
-    assert!(matches!(game.delete_save(&mut storage, "slot1"), Ok(())));
+    let mut game: GameWithMenu = armed_game();
+    game.attach_storage(Box::new(MemoryStorage::default()));
+    assert!(game.save("slot1").is_ok());
+    assert!(matches!(game.delete_save("slot1"), Ok(())));
     // Deleting again reports NotFound.
     assert!(matches!(
-        game.delete_save(&mut storage, "slot1"),
-        Err(StorageError::NotFound)
-    ));
-}
-
-#[test]
-fn load_missing() {
-    let mut gwm = armed_game();
-    let mut storage = MemoryStorage::default();
-    assert!(matches!(
-        gwm.load(&mut storage, "nope"),
+        game.delete_save("slot1"),
         Err(StorageError::NotFound)
     ));
 }
@@ -1046,10 +1400,8 @@ fn corrupt_load() {
     let mut gwm = armed_game();
     let mut storage = MemoryStorage::default();
     storage.save("bad", b"not json").unwrap();
-    assert!(matches!(
-        gwm.load(&mut storage, "bad"),
-        Err(StorageError::Parse(_))
-    ));
+    gwm.attach_storage(Box::new(storage));
+    assert!(matches!(gwm.load("bad"), Err(StorageError::Parse(_))));
 }
 
 #[test]
@@ -1058,48 +1410,51 @@ fn invalid_load() {
     let mut storage = MemoryStorage::default();
 
     // Food inside the snake.
-    let mut bad = SavedGame::from_game(&gwm.game());
+    let mut bad = SavedGame::from_game(gwm.game(), "badfood".to_string());
     bad.food = *bad.snake.last().unwrap();
     storage
-        .save("food_in_snake", bad.to_json().unwrap().as_bytes())
+        .save("badfood", bad.to_json().unwrap().as_bytes())
         .unwrap();
-    assert!(matches!(
-        gwm.load(&mut storage, "food_in_snake"),
-        Err(StorageError::Invalid(_))
-    ));
 
     // Unsupported version.
-    let mut old = SavedGame::from_game(&gwm.game());
+    let mut old = SavedGame::from_game(gwm.game(), "old_version".to_string());
     old.version = 99;
     storage
         .save("old", old.to_json().unwrap().as_bytes())
         .unwrap();
-    assert!(matches!(
-        gwm.load(&mut storage, "old"),
-        Err(StorageError::Invalid(_))
-    ));
 
     // Board size that does not match the difficulty.
-    let mut wrong = SavedGame::from_game(&gwm.game());
+    let mut wrong = SavedGame::from_game(gwm.game(), "wrong_size".to_string());
     wrong.width = 99;
     storage
         .save("wrong_size", wrong.to_json().unwrap().as_bytes())
         .unwrap();
-    assert!(matches!(
-        gwm.load(&mut storage, "wrong_size"),
-        Err(StorageError::Invalid(_))
-    ));
 
     // Zero timestep.
-    let mut slow = SavedGame::from_game(&gwm.game());
-    slow.timestep_ms = 0;
+    let mut fast = SavedGame::from_game(gwm.game(), "fast".to_string());
+    fast.timestep_ms = 0;
     storage
-        .save("slow", slow.to_json().unwrap().as_bytes())
+        .save("fast", fast.to_json().unwrap().as_bytes())
         .unwrap();
+
+    // Empty name.
+    let mut empty_name = SavedGame::from_game(gwm.game(), String::new());
+    empty_name.timestep_ms = 0;
+    storage
+        .save("", empty_name.to_json().unwrap().as_bytes())
+        .unwrap();
+
+    gwm.attach_storage(Box::new(storage));
+    assert!(matches!(gwm.load("badfood"), Err(StorageError::Invalid(_))));
+    assert!(matches!(gwm.load("old"), Err(StorageError::Invalid(_))));
     assert!(matches!(
-        gwm.load(&mut storage, "slow"),
+        gwm.load("wrong_size"),
         Err(StorageError::Invalid(_))
     ));
+    assert!(matches!(gwm.load("fast"), Err(StorageError::Invalid(_))));
+    // Empty and reserved names are rejected before any backend is touched.
+    assert!(matches!(gwm.load(""), Err(StorageError::Invalid(_))));
+    assert!(matches!(gwm.load("<Empty>"), Err(StorageError::Invalid(_))));
 }
 
 #[test]
@@ -1109,10 +1464,12 @@ fn file_roundtrip() {
     let mut storage = FileStorage::with_dir(dir.clone());
 
     let mut game = armed_game();
-    assert!(game.save(&mut storage, "slot1").is_ok());
+    game.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    assert!(game.save("slot1").is_ok());
 
     let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
-    assert!(loaded.load(&mut storage, "slot1").is_ok());
+    loaded.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    assert!(loaded.load("slot1").is_ok());
     assert_eq!(*loaded.game().snake(), *game.game().snake());
     assert_eq!(loaded.game().food(), game.game().food());
 
@@ -1133,4 +1490,38 @@ fn bad_name() {
         Err(StorageError::Invalid(_))
     ));
     assert!(matches!(storage.load("a/b"), Err(StorageError::Invalid(_))));
+}
+
+#[test]
+fn load_unpause() {
+    // The user's exact flow: play, pause, load a save from the pause screen,
+    // then resume with space.
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    // Head is at the back of the deque: it moves right into an empty cell.
+    gwm.restore_for_test(vec![(4, 5), (5, 5)], (10, 10), Direction::Right, 0);
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    assert!(gwm.save("slot1").is_ok());
+
+    // Pause, pick "Load game" on the pause screen and open it.
+    gwm.space_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::SaveLoad);
+
+    // Select slot 1, confirm Load, answer Yes.
+    gwm.enter_pressed();
+    gwm.right_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed();
+
+    // Back in the (paused) game: space must resume it and the snake must move.
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InGame);
+    assert!(gwm.game().is_paused());
+    gwm.space_pressed();
+    assert!(!gwm.game().is_paused());
+    let ts = gwm.game().timestep();
+    gwm.update(web_time::Instant::now() + ts * 2);
+    assert_eq!(gwm.game().snake().back(), Some(&(6, 5)));
 }
