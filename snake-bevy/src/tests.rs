@@ -221,6 +221,51 @@ fn text_reuse_size() {
     assert_eq!(font.font_size, 10. / 1.2);
 }
 
+////////////////////////////////////////////////////////////// Escape quits through the quit question
+#[test]
+fn escape_quits() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_message::<AppExit>();
+    app.init_resource::<GameWithMenuResource>();
+    app.add_systems(Update, snake_handle_quit);
+
+    // Escape on the main menu opens the quit question; Yes is highlighted
+    // and confirmed, and the quit system exits the app.
+    {
+        let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+        gwm.0.escape_pressed();
+        gwm.0.up_pressed();
+        gwm.0.enter_pressed();
+    }
+    app.update();
+    assert_eq!(app.world().resource::<Messages<AppExit>>().len(), 1);
+}
+
+#[test]
+fn escape_cancel_no_quit() {
+    // Open a Save question through the real input flow (pause -> save
+    // screen -> select slot -> actions -> Save).
+    let mut gwm = GameWithMenu::default();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.enter_pressed(); // start a game from the main menu
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen
+    gwm.enter_pressed(); // select slot 1
+    gwm.right_pressed(); // actions column
+    gwm.enter_pressed(); // open the Save question
+
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_message::<AppExit>();
+    app.insert_resource(GameWithMenuResource(gwm));
+    app.add_systems(Update, snake_escape_pressed);
+
+    // Escape cancels the question instead of quitting.
+    app.update();
+    assert_eq!(app.world().resource::<Messages<AppExit>>().len(), 0);
+}
+
 ////////////////////////////////////////////////////////////// Stale preview pixels
 /// A frame that draws fewer rectangles than the previous one must hide the
 /// leftovers: hovering off a filled slot leaves no stale preview behind.

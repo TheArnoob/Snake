@@ -61,6 +61,7 @@ fn main() {
             Update,
             snake_escape_pressed.run_if(input_just_pressed(KeyCode::Escape)),
         )
+        .add_systems(Update, snake_handle_quit)
         .add_systems(Update, snake_text_input);
     load_internal_binary_asset!(
         app,
@@ -126,9 +127,20 @@ fn snake_down_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
     game_with_menu.0.down_pressed();
 }
 
-/// Esc cancels an open name prompt (bevy has no other use for Escape).
+/// Escape goes back one screen (handled in the game); it never quits
+/// directly.
 fn snake_escape_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
     game_with_menu.0.escape_pressed();
+}
+
+/// Quits the app when the user confirmed the quit question on the main menu.
+fn snake_handle_quit(
+    mut game_with_menu: ResMut<GameWithMenuResource>,
+    mut app_exit: MessageWriter<AppExit>,
+) {
+    if game_with_menu.0.take_quit_requested() {
+        app_exit.write(AppExit::Success);
+    }
 }
 
 /// Feeds typed characters into the save-name prompt. GameWithMenu ignores

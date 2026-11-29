@@ -40,13 +40,18 @@ struct SnakeGUI {
 #[derive(Debug, Clone, Copy)]
 enum Message {
     Tick(Instant),
-    Close,
+    Escape,
 }
 
 impl Default for Message {
     fn default() -> Self {
         Message::Tick(Instant::now())
     }
+}
+
+/// The task that gracefully closes the window.
+fn close_window() -> Task<Message> {
+    window::get_oldest().and_then(window::close)
 }
 
 impl SnakeGUI {
@@ -56,22 +61,28 @@ impl SnakeGUI {
                 self.now = now;
                 self.game_with_menu.lock().expect("Poisoned").update(now);
                 self.system_cache.clear();
-                Task::none()
-            }
-            // Escape first cancels an open name prompt or save/load question;
-            // only when there is nothing to cancel does it close the window.
-            Message::Close => {
-                let cancelled = self
+                // A confirmed quit question closes the window.
+                if self
                     .game_with_menu
                     .lock()
                     .expect("Poisoned")
-                    .escape_pressed();
-                if cancelled {
-                    Task::none()
+                    .take_quit_requested()
+                {
+                    close_window()
                 } else {
-                    // Gracefully close the window instead of calling process::exit.
-                    window::get_oldest().and_then(window::close)
+                    Task::none()
                 }
+            }
+            // Escape is handled by the game: it goes back one screen (and
+            // opens the quit question on the main menu); it never quits
+            // directly.
+            Message::Escape => {
+                let mut game = self.game_with_menu.lock().expect("Poisoned");
+                game.escape_pressed();
+                let quit = game.take_quit_requested();
+                drop(game);
+                self.system_cache.clear();
+                if quit { close_window() } else { Task::none() }
             }
         }
     }
@@ -90,7 +101,7 @@ impl SnakeGUI {
             iced::event::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: Key::Named(iced::keyboard::key::Named::Escape),
                 ..
-            }) => Some(Message::Close),
+            }) => Some(Message::Escape),
             _ => None,
         });
         Subscription::batch([frames, close_on_escape])
@@ -234,8 +245,9 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                         game_with_menu.backspace_pressed();
                         (Captured, Some(T::default()))
                     } else {
-                        // Escape is handled at the application level: it cancels
-                        // an open prompt/question, otherwise closes the window.
+                        // Escape is handled at the application level: it goes
+                        // back one screen; quitting only happens through the
+                        // confirmed quit question.
                         (Ignored, None)
                     }
                 }

@@ -22,6 +22,20 @@ pub const TEXT_TITLE: u8 = 50;
 /// Extra vertical space between consecutive lines, added to a text size.
 const TEXT_GAP_EXTRA: usize = 10;
 
+/// An open confirmation question (Yes/No, default No).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Confirm {
+    /// Main menu: quit the program.
+    Quit,
+    /// Pause screen: abandon the run and return to the main menu.
+    ExitRun,
+}
+
+/// Highlight color of the selected entry.
+const SELECTED_COLOR: (u8, u8, u8) = (255, 255, 0);
+/// Color of unselected entries.
+const UNSELECTED_COLOR: (u8, u8, u8) = (255, 255, 255);
+
 #[derive(Default)]
 pub struct GameWithMenu {
     game: SnakeGame,
@@ -40,6 +54,12 @@ pub struct GameWithMenu {
     /// Parsed state of the slot under the cursor, for the preview; None while
     /// no preview is shown.
     preview: Option<SavedGame>,
+    /// The open confirmation question: None = closed, else which question
+    /// and whether Yes is highlighted (No is the default answer).
+    confirm: Option<(Confirm, bool)>,
+    /// Set when the user confirms the quit question; the frontend polls it
+    /// (via `take_quit_requested`) to close the window / exit.
+    quit_requested: bool,
 }
 
 impl GameWithMenu {
@@ -54,6 +74,8 @@ impl GameWithMenu {
             naming_action: None,
             slot_names: [const { None }; SLOT_COUNT],
             preview: None,
+            confirm: None,
+            quit_requested: false,
         }
     }
 
@@ -101,7 +123,10 @@ impl GameWithMenu {
     pub fn up_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => {
-                if self.on_pause_screen() {
+                if self.confirm.is_some() {
+                    // Cycle an open question's answer instead.
+                    self.confirm_arrow();
+                } else if self.on_pause_screen() {
                     // The pause screen's options, not steering.
                     self.menu.pause_select_previous();
                 } else {
@@ -109,32 +134,42 @@ impl GameWithMenu {
                 }
             }
             GameOrMenu::InMainMenu => {
-                self.menu.select_previous_option();
-                // Keep the slot preview in sync with the cursor.
-                self.update_preview();
+                if !self.confirm_arrow() {
+                    self.menu.select_previous_option();
+                    // Keep the slot preview in sync with the cursor.
+                    self.update_preview();
+                }
             }
         }
     }
 
     pub fn left_pressed(&mut self) {
         match self.game_or_menu {
-            // The pause screen has a single column, so arrows do nothing there.
+            // The pause screen has a single column; an open question still
+            // cycles its answer.
             GameOrMenu::InGame if !self.on_pause_screen() => {
                 self.game.change_direction(Direction::Left);
             }
-            GameOrMenu::InGame => (),
+            GameOrMenu::InGame => {
+                self.confirm_arrow();
+            }
             // The menu decides which screens react to left/right.
             GameOrMenu::InMainMenu => {
-                self.menu.left_pressed();
-                // Keep the slot preview in sync with the cursor.
-                self.update_preview();
+                if !self.confirm_arrow() {
+                    self.menu.left_pressed();
+                    // Keep the slot preview in sync with the cursor.
+                    self.update_preview();
+                }
             }
         }
     }
     pub fn down_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => {
-                if self.on_pause_screen() {
+                if self.confirm.is_some() {
+                    // Cycle an open question's answer instead.
+                    self.confirm_arrow();
+                } else if self.on_pause_screen() {
                     // The pause screen's options, not steering.
                     self.menu.pause_select_next();
                 } else {
@@ -142,33 +177,53 @@ impl GameWithMenu {
                 }
             }
             GameOrMenu::InMainMenu => {
-                self.menu.select_next_option();
-                // Keep the slot preview in sync with the cursor.
-                self.update_preview();
+                if !self.confirm_arrow() {
+                    self.menu.select_next_option();
+                    // Keep the slot preview in sync with the cursor.
+                    self.update_preview();
+                }
             }
         }
     }
 
     pub fn right_pressed(&mut self) {
         match self.game_or_menu {
-            // The pause screen has a single column, so arrows do nothing there.
+            // The pause screen has a single column; an open question still
+            // cycles its answer.
             GameOrMenu::InGame if !self.on_pause_screen() => {
                 self.game.change_direction(Direction::Right);
             }
-            GameOrMenu::InGame => (),
+            GameOrMenu::InGame => {
+                self.confirm_arrow();
+            }
             // The menu decides which screens react to left/right.
             GameOrMenu::InMainMenu => {
-                self.menu.right_pressed();
-                // Keep the slot preview in sync with the cursor.
-                self.update_preview();
+                if !self.confirm_arrow() {
+                    self.menu.right_pressed();
+                    // Keep the slot preview in sync with the cursor.
+                    self.update_preview();
+                }
             }
+        }
+    }
+
+    /// Arrows with an open confirmation question: they cycle its answer
+    /// instead of moving the cursor. Reports whether it consumed the key.
+    fn confirm_arrow(&mut self) -> bool {
+        if let Some((_, yes)) = &mut self.confirm {
+            *yes = !*yes;
+            true
+        } else {
+            false
         }
     }
 
     pub fn space_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => {
-                if self.game.is_over() || self.game.is_won() {
+                if self.confirm.is_some() {
+                    self.answer_confirm();
+                } else if self.game.is_over() || self.game.is_won() {
                     // Space starts a new game at the selected difficulty.
                     self.game = SnakeGame::new(self.menu_difficulty());
                 } else {
@@ -180,7 +235,12 @@ impl GameWithMenu {
                 if self.name_prompt.is_some() {
                     return; // Space is not part of naming.
                 }
-                self.handle_menu_action();
+                if self.confirm.is_some() {
+                    // Space confirms the quit question like Enter.
+                    self.answer_confirm();
+                } else {
+                    self.handle_menu_action();
+                }
             }
         }
     }
@@ -188,7 +248,9 @@ impl GameWithMenu {
     pub fn enter_pressed(&mut self) {
         match self.game_or_menu {
             GameOrMenu::InGame => {
-                if self.game.is_over() || self.game.is_won() {
+                if self.confirm.is_some() {
+                    self.answer_confirm();
+                } else if self.game.is_over() || self.game.is_won() {
                     // Enter returns to the main menu.
                     self.game_or_menu = GameOrMenu::InMainMenu;
                 } else if self.on_pause_screen() {
@@ -203,6 +265,8 @@ impl GameWithMenu {
                 if self.name_prompt.is_some() {
                     // Enter confirms the open name prompt.
                     self.confirm_name();
+                } else if self.confirm.is_some() {
+                    self.answer_confirm();
                 } else {
                     self.handle_menu_action();
                 }
@@ -221,23 +285,77 @@ impl GameWithMenu {
         self.storage = Some(storage);
     }
 
-    /// Esc first cancels an open name prompt (also clearing any pending
-    /// naming), then closes an open save/load question. Returns whether it
-    /// consumed the key so frontends can decide between cancel and quit.
-    pub fn escape_pressed(&mut self) -> bool {
+    /// Escape goes back one step toward the main menu: it first cancels an
+    /// open name prompt or save/load question, then closes screens
+    /// (save/load, settings, pause, game-over) until the main menu, where it
+    /// opens the quit question. Always consumes the key, so frontends never
+    /// quit on Escape directly — quitting happens only through the confirmed
+    /// quit question (see `take_quit_requested`).
+    pub fn escape_pressed(&mut self) {
         if self.name_prompt.take().is_some() {
             // A cancelled prompt must not leave a stale pending action behind.
             self.naming_action = None;
             // The prompt is gone again, so the preview can come back.
             self.update_preview();
-            return true;
+            return;
         }
-        let closed_question = self.menu.escape_pressed();
-        if closed_question {
+        if self.menu.escape_pressed() {
             // The question is gone again, so the preview can come back.
             self.update_preview();
+            return;
         }
-        closed_question
+        if self.confirm.take().is_some() {
+            return; // Esc closes an open confirmation question (it stays No).
+        }
+        match self.game_or_menu {
+            GameOrMenu::InGame => {
+                if self.game.is_over() || self.game.is_won() {
+                    // A finished run has nothing left to lose.
+                    self.game_or_menu = GameOrMenu::InMainMenu;
+                } else if self.on_pause_screen() {
+                    // Leaving the pause screen ends the run: ask first.
+                    self.confirm = Some((Confirm::ExitRun, false));
+                } else {
+                    // Back from a running game is the pause screen.
+                    self.game.change_paused();
+                }
+            }
+            GameOrMenu::InMainMenu => match self.menu.menu_type() {
+                MenuType::SaveLoad => {
+                    let origin = self
+                        .menu
+                        .save_load()
+                        .map_or(SaveLoadOrigin::MainMenu, |sl| sl.origin());
+                    self.menu.close_save_load();
+                    // Back returns to the screen the save/load screen came from.
+                    self.game_or_menu = match origin {
+                        SaveLoadOrigin::Pause => GameOrMenu::InGame,
+                        SaveLoadOrigin::MainMenu => GameOrMenu::InMainMenu,
+                    };
+                }
+                MenuType::SettingsMenu => self.menu.set_menu_type(MenuType::MainMenu),
+                // On the main menu itself, Escape asks before quitting.
+                MenuType::MainMenu => self.confirm = Some((Confirm::Quit, false)),
+            },
+        }
+    }
+
+    /// Confirms the open question: Yes executes it (quit the program / leave
+    /// the run), No just closes it.
+    fn answer_confirm(&mut self) {
+        if let Some((kind, yes)) = self.confirm.take() {
+            match kind {
+                Confirm::Quit if yes => self.quit_requested = true,
+                Confirm::ExitRun if yes => self.game_or_menu = GameOrMenu::InMainMenu,
+                _ => (),
+            }
+        }
+    }
+
+    /// Takes (reads and clears) whether the user confirmed quitting. The
+    /// frontends close their window / exit when this returns true.
+    pub fn take_quit_requested(&mut self) -> bool {
+        std::mem::take(&mut self.quit_requested)
     }
 
     /// Feeds a typed character into the open save-name prompt. Ignored when
@@ -643,10 +761,13 @@ impl GameWithMenu {
                     .save_load()
                     .map_or(SaveLoadOrigin::MainMenu, |sl| sl.origin());
                 self.menu.close_save_load();
-                if origin == SaveLoadOrigin::MainMenu {
-                    self.game_or_menu = GameOrMenu::InMainMenu;
-                }
-                // From the pause screen we simply stay in the (still paused) game.
+                // Back returns to the origin: the paused game or the main
+                // menu (previously a pause-origin screen stranded the user on
+                // the main menu).
+                self.game_or_menu = match origin {
+                    SaveLoadOrigin::Pause => GameOrMenu::InGame,
+                    SaveLoadOrigin::MainMenu => GameOrMenu::InMainMenu,
+                };
             }
         }
         // Keep the preview in sync with whatever the action changed: a
@@ -671,9 +792,6 @@ impl GameWithMenu {
         let game_width = self.game.width();
         let game_height = self.game.height();
 
-        let selected_color = (255, 255, 0);
-        let unselected_color = (255, 255, 255);
-
         // One shared gap for consecutive option lines (main menu, pause).
         let gap = TEXT_MENU as usize + TEXT_GAP_EXTRA;
         let small_gap = TEXT_SMALL as usize + TEXT_GAP_EXTRA;
@@ -695,9 +813,9 @@ impl GameWithMenu {
                     let span = (options.len() - 1) * gap;
                     for (i, option) in options.iter().enumerate() {
                         let color_rgb = if i == self.menu.pause_selected() as usize {
-                            selected_color
+                            SELECTED_COLOR
                         } else {
-                            unselected_color
+                            UNSELECTED_COLOR
                         };
                         frame.draw_text(
                             option,
@@ -707,13 +825,27 @@ impl GameWithMenu {
                             TEXT_MENU as f32,
                         );
                     }
-                    frame.draw_text(
-                        "Press space to resume",
-                        (255, 255, 255),
-                        frame.width() / 2,
-                        frame.height() / 2 + span / 2 + gap,
-                        TEXT_SMALL as f32,
-                    );
+                    // The exit-run question replaces the resume hint while
+                    // open; its answers sit one gap below.
+                    if let Some((Confirm::ExitRun, answer_yes)) = self.confirm {
+                        let qy = frame.height() / 2 + span / 2 + gap;
+                        frame.draw_text(
+                            "Are you sure you want to exit this snake run?",
+                            UNSELECTED_COLOR,
+                            frame.width() / 2,
+                            qy,
+                            TEXT_BASE as f32,
+                        );
+                        draw_answers(frame, answer_yes, frame.width() / 2, qy + gap);
+                    } else {
+                        frame.draw_text(
+                            "Press space to resume",
+                            UNSELECTED_COLOR,
+                            frame.width() / 2,
+                            frame.height() / 2 + span / 2 + gap,
+                            TEXT_SMALL as f32,
+                        );
+                    }
                 }
 
                 draw_snake_square(
@@ -786,9 +918,9 @@ impl GameWithMenu {
                 let span = (options.len() - 1) * gap;
                 for (i, option) in options.iter().enumerate() {
                     let color_rgb = if i == self.menu.selected_option() as usize {
-                        selected_color
+                        SELECTED_COLOR
                     } else {
-                        unselected_color
+                        UNSELECTED_COLOR
                     };
 
                     frame.draw_text(
@@ -798,6 +930,19 @@ impl GameWithMenu {
                         frame.height() / 2 - span / 2 + i * gap,
                         TEXT_MENU as f32,
                     );
+                }
+
+                // The quit question sits below the options (default answer No).
+                if let Some((Confirm::Quit, answer_yes)) = self.confirm {
+                    let qy = frame.height() / 2 + span / 2 + gap;
+                    frame.draw_text(
+                        "Are you sure you want to quit?",
+                        UNSELECTED_COLOR,
+                        frame.width() / 2,
+                        qy,
+                        TEXT_BASE as f32,
+                    );
+                    draw_answers(frame, answer_yes, frame.width() / 2, qy + gap);
                 }
             }
         }
@@ -816,14 +961,11 @@ impl GameWithMenu {
         let w = frame.width();
         let h = frame.height();
 
-        let selected_color = (255, 255, 0);
-        let unselected_color = (255, 255, 255);
-
         // Title at double the screen's base size (both frontends already render
         // menu text bold, so only the size carries the emphasis).
         frame.draw_text(
             sl.mode().title(),
-            unselected_color,
+            UNSELECTED_COLOR,
             w / 2,
             text_size as usize + 5,
             TEXT_TITLE as f32,
@@ -841,9 +983,9 @@ impl GameWithMenu {
             frame.draw_text(
                 &label,
                 if highlighted {
-                    selected_color
+                    SELECTED_COLOR
                 } else {
-                    unselected_color
+                    UNSELECTED_COLOR
                 },
                 w / 4,
                 h / 2 - span / 2 + i * gap,
@@ -858,9 +1000,9 @@ impl GameWithMenu {
             frame.draw_text(
                 action,
                 if highlighted {
-                    selected_color
+                    SELECTED_COLOR
                 } else {
-                    unselected_color
+                    UNSELECTED_COLOR
                 },
                 3 * w / 4,
                 h / 2 - span / 2 + i * gap,
@@ -873,9 +1015,9 @@ impl GameWithMenu {
         frame.draw_text(
             "Back",
             if back_highlighted {
-                selected_color
+                SELECTED_COLOR
             } else {
-                unselected_color
+                UNSELECTED_COLOR
             },
             w / 2,
             h - text_size as usize,
@@ -890,7 +1032,7 @@ impl GameWithMenu {
             Self::draw_preview(frame, saved, (w / 2 - w / 8, h / 2 - h / 4), (w / 4, h / 2));
             frame.draw_text(
                 &format!("{:?}", saved.difficulty),
-                unselected_color,
+                UNSELECTED_COLOR,
                 w / 2,
                 h / 2 - h / 4 - text_size as usize,
                 text_size as f32,
@@ -908,14 +1050,14 @@ impl GameWithMenu {
         if let Some(buffer) = &self.name_prompt {
             frame.draw_text(
                 &format!("Name: {}_", buffer),
-                selected_color,
+                SELECTED_COLOR,
                 w / 2,
                 qy,
                 text_size as f32,
             );
             frame.draw_text(
                 "Enter confirms the name, Esc cancels",
-                unselected_color,
+                UNSELECTED_COLOR,
                 w / 2,
                 ay,
                 TEXT_SMALL as f32,
@@ -923,33 +1065,12 @@ impl GameWithMenu {
         } else if let Some(question) = sl.question() {
             frame.draw_text(
                 &self.question_text(question),
-                unselected_color,
+                UNSELECTED_COLOR,
                 w / 2,
                 qy,
                 text_size as f32,
             );
-            frame.draw_text(
-                "No",
-                if !sl.answer_yes() {
-                    selected_color
-                } else {
-                    unselected_color
-                },
-                w / 2 - 60,
-                ay,
-                text_size as f32,
-            );
-            frame.draw_text(
-                "Yes",
-                if sl.answer_yes() {
-                    selected_color
-                } else {
-                    unselected_color
-                },
-                w / 2 + 60,
-                ay,
-                text_size as f32,
-            );
+            draw_answers(frame, sl.answer_yes(), w / 2, ay);
         }
 
         // Transient error/guard line above Back.
@@ -1043,6 +1164,11 @@ impl GameWithMenu {
         self.name_prompt = Some(String::new());
     }
 
+    /// Whether the quit question is open.
+    pub fn confirm_open(&self) -> bool {
+        self.confirm.is_some()
+    }
+
     /// The current name-prompt buffer, if a prompt is open.
     pub fn name_prompt_buffer(&self) -> Option<&str> {
         self.name_prompt.as_deref()
@@ -1052,6 +1178,33 @@ impl GameWithMenu {
     pub fn stored_bytes(&mut self, name: &str) -> Option<Vec<u8>> {
         self.storage.as_deref_mut().and_then(|s| s.load(name).ok())
     }
+}
+
+/// Draws the No/Yes answer pair of an open confirmation question (centered
+/// on `x`, 60 px apart).
+fn draw_answers<T: DrawableOn>(frame: &mut T, answer_yes: bool, x: usize, y: usize) {
+    frame.draw_text(
+        "No",
+        if !answer_yes {
+            SELECTED_COLOR
+        } else {
+            UNSELECTED_COLOR
+        },
+        x - 60,
+        y,
+        TEXT_BASE as f32,
+    );
+    frame.draw_text(
+        "Yes",
+        if answer_yes {
+            SELECTED_COLOR
+        } else {
+            UNSELECTED_COLOR
+        },
+        x + 60,
+        y,
+        TEXT_BASE as f32,
+    );
 }
 
 /// This function does a transformation from the logic to the graphics and draws the square.

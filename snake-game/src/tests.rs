@@ -800,6 +800,135 @@ fn finish_keys() {
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
 }
 
+////////////////////////////////////////////////////////////// Escape navigation
+#[test]
+fn escape_navigates() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+
+    // Main menu: Escape opens the quit question, again closes it.
+    gwm.escape_pressed();
+    assert!(gwm.confirm_open());
+    gwm.escape_pressed();
+    assert!(!gwm.confirm_open());
+
+    // Settings menu: back to the main menu.
+    gwm.down_pressed();
+    gwm.enter_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::SettingsMenu);
+    gwm.escape_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::MainMenu);
+
+    // Save/load screen from the main menu: back to the main menu.
+    gwm.down_pressed(); // cursor: Load game
+    gwm.enter_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::SaveLoad);
+    gwm.escape_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::MainMenu);
+
+    // A running game: Escape pauses; the pause screen asks before leaving
+    // the run; Yes abandons it to the main menu.
+    gwm.up_pressed(); // cursor wraps to New Game (was on Load game)
+    gwm.up_pressed();
+    gwm.enter_pressed(); // start a game
+    gwm.escape_pressed();
+    assert!(gwm.game().is_paused());
+    gwm.escape_pressed();
+    assert!(gwm.confirm_open()); // "exit this snake run?", default No
+    gwm.up_pressed();
+    gwm.enter_pressed(); // Yes
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InMainMenu);
+
+    // A pause-origin save/load screen: back to the paused game.
+    gwm.space_pressed(); // start a new game from the main menu
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen
+    assert_eq!(gwm.menu().menu_type(), MenuType::SaveLoad);
+    gwm.escape_pressed();
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InGame);
+    assert!(gwm.game().is_paused());
+}
+
+#[test]
+fn escape_quit_question() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.escape_pressed(); // open the quit question
+
+    // The default answer is No: confirming does not quit.
+    gwm.enter_pressed();
+    assert!(!gwm.take_quit_requested());
+
+    // Highlighting Yes and confirming quits; take clears the flag.
+    gwm.escape_pressed();
+    gwm.up_pressed();
+    gwm.enter_pressed();
+    assert!(gwm.take_quit_requested());
+    assert!(!gwm.take_quit_requested());
+
+    // Space confirms the question too.
+    gwm.escape_pressed();
+    gwm.up_pressed();
+    gwm.space_pressed();
+    assert!(gwm.take_quit_requested());
+}
+
+#[test]
+fn back_to_pause() {
+    // "Back" on a pause-origin save/load screen must return to the paused
+    // game, not strand the user on the main menu.
+    let mut gwm = armed_game();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen
+    gwm.right_pressed(); // actions column
+    for _ in 0..3 {
+        gwm.down_pressed(); // cursor on Back
+    }
+    gwm.enter_pressed(); // Back
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InGame);
+    assert!(gwm.game().is_paused());
+}
+
+////////////////////////////////////////////////////////////// Exit-run question
+#[test]
+fn exit_run_question() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.enter_pressed(); // start a game
+    gwm.space_pressed(); // pause
+    gwm.escape_pressed(); // asks before leaving the run
+    assert!(gwm.confirm_open());
+
+    // The default answer is No: the run continues (paused).
+    gwm.enter_pressed();
+    assert!(!gwm.confirm_open());
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InGame);
+    assert!(gwm.game().is_paused());
+
+    // Arrows cycle the answer; Yes abandons the run to the main menu.
+    gwm.escape_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed();
+    assert_eq!(gwm.game_or_menu(), GameOrMenu::InMainMenu);
+
+    // The question text is drawn on the pause screen.
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    gwm.space_pressed(); // pause
+    gwm.escape_pressed();
+    let mut frame = RecordingFrame {
+        width: 1220,
+        height: 620,
+        rects: Vec::new(),
+        texts: Vec::new(),
+    };
+    gwm.draw(&mut frame);
+    assert!(
+        frame
+            .texts
+            .iter()
+            .any(|(text, ..)| text == "Are you sure you want to exit this snake run?")
+    );
+}
+
 ////////////////////////////////////////////////////////////// Drawing helpers and frame tiling
 /// A frame that records every text it is asked to draw.
 struct RecordingFrame {

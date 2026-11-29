@@ -82,10 +82,31 @@ fn default_tick() {
 
 ////////////////////////////////////////////////////////////// Close message
 #[test]
-fn close_no_panic() {
+fn escape_no_panic() {
     let mut gui = SnakeGUI::default();
-    // Must not call process::exit; it returns a graceful window-close task.
-    let _task = SnakeGUI::update(&mut gui, Message::Close);
+    // Escape on the main menu opens the quit question; no panic, no close.
+    let _task = SnakeGUI::update(&mut gui, Message::Escape);
+}
+
+#[test]
+fn escape_quit_question() {
+    let mut gui = SnakeGUI::default();
+
+    // Escape opens the quit question on the main menu (app-level handling).
+    let _task = SnakeGUI::update(&mut gui, Message::Escape);
+    let texts = drawn_texts(&gui);
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text == "Are you sure you want to quit?")
+    );
+    assert!(texts.iter().any(|(text, _)| text == "Yes"));
+
+    // Confirming Yes sets the quit flag the app reacts to.
+    press_key(&gui, Key::Named(Named::ArrowUp));
+    press_key(&gui, Key::Named(Named::Enter));
+    let mut game = gui.game_with_menu.lock().expect("Poisoned");
+    assert!(game.take_quit_requested());
 }
 
 ////////////////////////////////////////////////////////////// Menu navigation
