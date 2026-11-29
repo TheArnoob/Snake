@@ -110,7 +110,9 @@ impl DrawableOn for IcedFrame<'_> {
             },
             color,
             size: Pixels(size),
-            line_height: iced::widget::text::LineHeight::Absolute(Pixels(20.)),
+            // Scale the line box with the font size; a fixed pixel line
+            // height squishes/offsets the larger text sizes.
+            line_height: iced::widget::text::LineHeight::Relative(1.3),
             font: Font {
                 family: iced::font::Family::SansSerif,
                 // Must match the loaded Fira Sans Bold exactly (weight 700);

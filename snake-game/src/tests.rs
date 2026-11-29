@@ -5,7 +5,9 @@ use web_time::{Duration, Instant};
 use crate::{
     Direction,
     game::GameDifficulty,
-    game_with_menu::{GameOrMenu, GameWithMenu, draw_snake_square},
+    game_with_menu::{
+        GameOrMenu, GameWithMenu, TEXT_BASE, TEXT_MENU, TEXT_SMALL, TEXT_TITLE, draw_snake_square,
+    },
     internal::GameResult,
     menu::{MenuType, SaveLoadSection, SelectedOption, SelectedSetting},
     save,
@@ -948,7 +950,12 @@ fn over_msg_fits() {
             .iter()
             .find(|(text, _, _, _)| text.starts_with(prefix))
             .unwrap_or_else(|| panic!("line {:?} was not drawn", prefix));
-        assert_eq!(line.3, 10.0, "line {:?} is not size 10", line.0);
+        assert_eq!(
+            line.3,
+            f32::from(TEXT_SMALL),
+            "line {:?} is not the small size",
+            line.0
+        );
         assert!(
             line.1 < width && line.2 < height,
             "line at ({}, {}) is outside the {}x{} frame",
@@ -983,6 +990,76 @@ fn menu_centered() {
     // The list's midpoint sits on the frame center (±1 px of integer division).
     let mid = (first as i32 + last as i32) / 2;
     assert!((mid - (height / 2) as i32).abs() <= 1);
+}
+
+////////////////////////////////////////////////////////////// Shared text sizes
+#[test]
+fn text_sizes() {
+    // Every screen draws text only at the three shared sizes.
+    fn drawn_sizes(gwm: &GameWithMenu) -> Vec<f32> {
+        let mut frame = RecordingFrame {
+            width: 1220,
+            height: 620,
+            rects: Vec::new(),
+            texts: Vec::new(),
+        };
+        gwm.draw(&mut frame);
+        let mut sizes: Vec<f32> = frame.texts.iter().map(|(.., size)| *size).collect();
+        sizes.sort_by(f32::total_cmp);
+        sizes.dedup();
+        sizes
+    }
+    let allowed = [
+        f32::from(TEXT_SMALL),
+        f32::from(TEXT_BASE),
+        f32::from(TEXT_MENU),
+        f32::from(TEXT_TITLE),
+    ];
+
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+
+    // Main menu.
+    let sizes = drawn_sizes(&gwm);
+    assert!(!sizes.is_empty());
+    assert!(sizes.iter().all(|s| allowed.contains(s)));
+
+    // Running game.
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    let sizes = drawn_sizes(&gwm);
+    assert!(!sizes.is_empty());
+    assert!(sizes.iter().all(|s| allowed.contains(s)));
+
+    // Pause screen.
+    gwm.space_pressed();
+    assert!(gwm.game().is_paused());
+    let sizes = drawn_sizes(&gwm);
+    assert!(!sizes.is_empty());
+    assert!(sizes.iter().all(|s| allowed.contains(s)));
+
+    // Game-over screen (unpause first: update skips steps while paused).
+    gwm.space_pressed();
+    drive_into_wall(&mut gwm);
+    assert!(gwm.game().is_over());
+    let sizes = drawn_sizes(&gwm);
+    assert!(!sizes.is_empty());
+    assert!(sizes.iter().all(|s| allowed.contains(s)));
+
+    // Save/load screen, with an open question and an open name prompt.
+    gwm.enter_pressed(); // back to the main menu
+    gwm.down_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed(); // load screen
+    assert_eq!(gwm.menu().menu_type(), MenuType::SaveLoad);
+    gwm.enter_pressed(); // select slot 1
+    gwm.right_pressed();
+    gwm.enter_pressed(); // open the Load question
+    assert!(gwm.menu().save_load().unwrap().question().is_some());
+    let sizes = drawn_sizes(&gwm);
+    assert!(sizes.iter().all(|s| allowed.contains(s)));
+    gwm.open_name_prompt();
+    let sizes = drawn_sizes(&gwm);
+    assert!(!sizes.is_empty());
+    assert!(sizes.iter().all(|s| allowed.contains(s)));
 }
 
 ////////////////////////////////////////////////////////////// Save-name prompt input

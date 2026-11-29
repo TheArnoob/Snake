@@ -9,6 +9,19 @@ use crate::{
     traits::DrawableOn,
 };
 
+/// Standard text size shared by every screen (options, labels, score,
+/// questions, messages).
+pub const TEXT_BASE: u8 = 25;
+/// Small text size (hints and the game-over/win lines).
+pub const TEXT_SMALL: u8 = 15;
+/// Main-menu and pause-screen option text size (larger than the dense
+/// save/load screen's base).
+pub const TEXT_MENU: u8 = 35;
+/// Screen-title text size (double the base).
+pub const TEXT_TITLE: u8 = 50;
+/// Extra vertical space between consecutive lines, added to a text size.
+const TEXT_GAP_EXTRA: usize = 10;
+
 #[derive(Default)]
 pub struct GameWithMenu {
     game: SnakeGame,
@@ -661,8 +674,9 @@ impl GameWithMenu {
         let selected_color = (255, 255, 0);
         let unselected_color = (255, 255, 255);
 
-        let text_size: u8 = 50;
-        let text_gap: u8 = text_size + 15;
+        // One shared gap for consecutive option lines (main menu, pause).
+        let gap = TEXT_MENU as usize + TEXT_GAP_EXTRA;
+        let small_gap = TEXT_SMALL as usize + TEXT_GAP_EXTRA;
 
         match self.game_or_menu {
             GameOrMenu::InGame => {
@@ -678,7 +692,6 @@ impl GameWithMenu {
                 if self.on_pause_screen() {
                     // Pause screen: save/load options centered, resume hint below.
                     let options = self.menu.pause_options();
-                    let gap = text_gap as usize;
                     let span = (options.len() - 1) * gap;
                     for (i, option) in options.iter().enumerate() {
                         let color_rgb = if i == self.menu.pause_selected() as usize {
@@ -691,7 +704,7 @@ impl GameWithMenu {
                             color_rgb,
                             frame.width() / 2,
                             frame.height() / 2 - span / 2 + i * gap,
-                            text_size as f32,
+                            TEXT_MENU as f32,
                         );
                     }
                     frame.draw_text(
@@ -699,7 +712,7 @@ impl GameWithMenu {
                         (255, 255, 255),
                         frame.width() / 2,
                         frame.height() / 2 + span / 2 + gap,
-                        10f32,
+                        TEXT_SMALL as f32,
                     );
                 }
 
@@ -716,8 +729,8 @@ impl GameWithMenu {
                     &format!("Your score: {}", self.game.score()),
                     (255, 255, 255),
                     frame.width() / 2,
-                    text_size as usize,
-                    25f32,
+                    TEXT_BASE as usize,
+                    TEXT_BASE as f32,
                 );
 
                 if self.game.is_over() {
@@ -726,8 +739,8 @@ impl GameWithMenu {
                         "Game Over. Press space to start a new game",
                         (255, 0, 0),
                         frame.width() / 2,
-                        frame.height() / 2 - 15,
-                        10f32,
+                        frame.height() / 2 - small_gap / 2,
+                        TEXT_SMALL as f32,
                     );
                     frame.draw_text(
                         &format!(
@@ -736,8 +749,8 @@ impl GameWithMenu {
                         ),
                         (255, 0, 0),
                         frame.width() / 2,
-                        frame.height() / 2,
-                        10f32,
+                        frame.height() / 2 + small_gap / 2,
+                        TEXT_SMALL as f32,
                     );
                 } else if self.game.is_won() {
                     // Two lines at a small size so the message fits on screen.
@@ -745,8 +758,8 @@ impl GameWithMenu {
                         "You win! Press space to start a new game",
                         (0, 255, 0),
                         frame.width() / 2,
-                        frame.height() / 2 - 15,
-                        10f32,
+                        frame.height() / 2 - small_gap / 2,
+                        TEXT_SMALL as f32,
                     );
                     frame.draw_text(
                         &format!(
@@ -755,8 +768,8 @@ impl GameWithMenu {
                         ),
                         (0, 255, 0),
                         frame.width() / 2,
-                        frame.height() / 2,
-                        10f32,
+                        frame.height() / 2 + small_gap / 2,
+                        TEXT_SMALL as f32,
                     );
                 }
             }
@@ -770,7 +783,6 @@ impl GameWithMenu {
                 // Center the option list vertically on the frame: the first
                 // option starts half a span above center so the whole list is
                 // balanced around it instead of hanging below.
-                let gap = text_gap as usize;
                 let span = (options.len() - 1) * gap;
                 for (i, option) in options.iter().enumerate() {
                     let color_rgb = if i == self.menu.selected_option() as usize {
@@ -784,7 +796,7 @@ impl GameWithMenu {
                         color_rgb,
                         frame.width() / 2,
                         frame.height() / 2 - span / 2 + i * gap,
-                        text_size as f32,
+                        TEXT_MENU as f32,
                     );
                 }
             }
@@ -799,8 +811,7 @@ impl GameWithMenu {
             return;
         };
 
-        // This screen is denser than the main menu, so it uses half its text size.
-        let text_size: u8 = 25;
+        let text_size: u8 = TEXT_BASE;
         let gap = (text_size + 10) as usize;
         let w = frame.width();
         let h = frame.height();
@@ -815,7 +826,7 @@ impl GameWithMenu {
             unselected_color,
             w / 2,
             text_size as usize + 5,
-            (text_size * 2) as f32,
+            TEXT_TITLE as f32,
         );
 
         // Slot column: left quarter, vertically centered.
@@ -907,7 +918,7 @@ impl GameWithMenu {
                 unselected_color,
                 w / 2,
                 ay,
-                (text_size / 2) as f32,
+                TEXT_SMALL as f32,
             );
         } else if let Some(question) = sl.question() {
             frame.draw_text(
