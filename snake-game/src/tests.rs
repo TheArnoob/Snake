@@ -4,7 +4,7 @@ use web_time::{Duration, Instant};
 
 use crate::{
     Direction,
-    game::GameDifficulty,
+    game::{GameDifficulty, MAX_CATCH_UP_STEPS},
     game_with_menu::{
         GameOrMenu, GameWithMenu, TEXT_BASE, TEXT_MENU, TEXT_SMALL, TEXT_TITLE, draw_snake_square,
     },
@@ -623,6 +623,34 @@ fn game_status() {
             assert!(!logic.next_step().is_over())
         }
     }
+}
+
+////////////////////////////////////////////////////////////// Slow-frame catch-up
+#[test]
+fn catch_up_steps() {
+    // A slow frame (2.5 timesteps long) must move the snake two cells,
+    // not just one.
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 0);
+    let ts = gwm.game().timestep();
+    let start = Instant::now();
+    gwm.update(start + ts * 2 + ts / 2);
+    assert_eq!(gwm.game().snake().back(), Some(&(8, 5)));
+}
+
+#[test]
+fn catch_up_capped() {
+    // A huge gap (suspended process) must not move the snake to its death:
+    // steps are capped and the clock resyncs.
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 0);
+    let ts = gwm.game().timestep();
+    let start = Instant::now();
+    gwm.update(start + ts * 1000);
+    assert!(!gwm.game().is_over());
+    assert!(gwm.game().snake().len() <= 2 + MAX_CATCH_UP_STEPS);
 }
 
 ////////////////////////////////////////////////////////////// Menu option cycling
@@ -1729,5 +1757,6 @@ fn load_unpause() {
     assert!(!gwm.game().is_paused());
     let ts = gwm.game().timestep();
     gwm.update(web_time::Instant::now() + ts * 2);
-    assert_eq!(gwm.game().snake().back(), Some(&(6, 5)));
+    // Two timesteps elapsed: two steps of catch-up.
+    assert_eq!(gwm.game().snake().back(), Some(&(7, 5)));
 }

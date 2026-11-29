@@ -17,6 +17,10 @@ pub struct SnakeGame {
     timestep: Duration,
 }
 
+/// The longest catch-up (in steps) after a slow frame or freeze; larger
+/// gaps resync the clock instead.
+pub const MAX_CATCH_UP_STEPS: usize = 10;
+
 impl Default for SnakeGame {
     fn default() -> Self {
         // A default game is a Normal-difficulty game
@@ -182,10 +186,25 @@ impl SnakeGame {
             return;
         }
         self.now = now;
-        if now - self.last_logic_update > self.timestep {
+        // Step once per timestep, catching up on slow frames so the snake
+        // always moves at the difficulty's speed. A paused game only moves
+        // the clock. The clock keeps a fixed grid (+= timestep) instead of
+        // jumping to `now`, so the step rate does not drift with frames.
+        let mut steps = 0;
+        while now - self.last_logic_update > self.timestep && steps < MAX_CATCH_UP_STEPS {
+            self.last_logic_update += self.timestep;
             if !self.is_paused() {
                 self.last_game_result = self.snake_logic.next_step();
+                if self.last_game_result.is_finished() {
+                    break;
+                }
             }
+            steps += 1;
+        }
+        // Still far behind after the cap (e.g. the process was suspended):
+        // skip the rest of the gap instead of accumulating it, so a long
+        // freeze cannot make the snake jump to its death.
+        if now - self.last_logic_update > self.timestep {
             self.last_logic_update = now;
         }
     }
