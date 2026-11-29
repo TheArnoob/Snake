@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 iced = { version = "0.13", features = ["debug", "canvas", "image", "tokio"] }
-tracing-subscriber = "0.3"
+tracing-subscriber = { version = "0.3", features = ["time"] }
 web-time = "1.1"
 
 

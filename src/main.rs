@@ -14,8 +14,18 @@ use web_time::Instant;
 mod tests;
 
 pub fn main() -> iced::Result {
-    tracing_subscriber::fmt::init();
+    // On wasm32, std::time::SystemTime::now() panics (unsupported on the
+    // platform), so log without timestamps there; natively we keep them.
+    #[cfg(not(target_family = "wasm"))]
+    tracing_subscriber::fmt().init();
+    #[cfg(target_family = "wasm")]
+    tracing_subscriber::fmt().without_time().init();
+    // Load the same font the bevy frontend uses. iced only ships an icon
+    // font plus Fira Sans *Regular* on wasm, and text is requested in Bold:
+    // without an exact weight match cosmic-text falls back to the icon font,
+    // whose Latin glyphs are .notdef — everything renders invisibly.
     iced::application("Snake by Arnold Afach", SnakeGUI::update, SnakeGUI::view)
+        .font(include_bytes!("../snake-bevy/fonts/FiraSans-Bold.ttf"))
         .subscription(SnakeGUI::subscription)
         .theme(SnakeGUI::theme)
         .run()
@@ -103,7 +113,10 @@ impl DrawableOn for IcedFrame<'_> {
             line_height: iced::widget::text::LineHeight::Absolute(Pixels(20.)),
             font: Font {
                 family: iced::font::Family::SansSerif,
-                weight: iced::font::Weight::Black,
+                // Must match the loaded Fira Sans Bold exactly (weight 700);
+                // any other weight misses the exact-match lookup and falls
+                // back to the icon font, which has no Latin glyphs.
+                weight: iced::font::Weight::Bold,
                 stretch: iced::font::Stretch::Normal,
                 style: iced::font::Style::Normal,
             },
