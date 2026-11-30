@@ -228,6 +228,7 @@ fn escape_quits() {
     app.add_plugins(MinimalPlugins);
     app.add_message::<AppExit>();
     app.init_resource::<GameWithMenuResource>();
+    app.init_resource::<QuitMessage>();
     app.add_systems(Update, snake_handle_quit);
 
     // Escape on the main menu opens the quit question; Yes is highlighted
@@ -282,6 +283,7 @@ fn stale_preview_hidden() {
     app.init_asset::<Mesh>();
     app.init_asset::<ColorMaterial>();
     app.init_resource::<Entities>();
+    app.init_resource::<QuitMessage>();
     app.insert_resource(GameWithMenuResource(gwm));
     app.add_systems(Update, draw_frame);
 

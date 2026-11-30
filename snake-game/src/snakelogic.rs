@@ -214,6 +214,12 @@ impl SnakeLogic {
         self.amount_of_growth
     }
 
+    /// Sets the squares added per food eaten (the Custom difficulty uses
+    /// this for its user-chosen growth).
+    pub fn set_growth_per_food(&mut self, growth_per_food: usize) {
+        self.growth_per_food = growth_per_food;
+    }
+
     /// Squares added per food eaten.
     pub fn growth_per_food(&self) -> usize {
         self.growth_per_food
@@ -275,9 +281,5 @@ impl SnakeLogic {
 
     pub fn set_amount_of_growth(&mut self, growth: usize) {
         self.amount_of_growth = growth;
-    }
-
-    pub fn set_growth_per_food(&mut self, growth_per_food: usize) {
-        self.growth_per_food = growth_per_food;
     }
 }

@@ -1,4 +1,7 @@
+use serde::{Deserialize, Serialize};
 use strum::{EnumCount, EnumIter, FromRepr, IntoEnumIterator};
+
+use crate::{save::StorageError, snakelogic::SnakeLogic};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub enum MenuType {
@@ -17,17 +20,29 @@ pub enum SaveLoadMode {
     Load,
 }
 
+/// What a save/load screen works on: game states (`slotN` keys) or custom
+/// difficulty presets (`customN` keys).
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum SaveLoadKind {
+    #[default]
+    Game,
+    Custom,
+}
+
 impl SaveLoadMode {
     /// The screen's title (also the main menu / pause option label).
-    pub fn title(&self) -> &'static str {
-        match self {
-            SaveLoadMode::Save => "Save game",
-            SaveLoadMode::Load => "Load game",
+    pub fn title(&self, kind: SaveLoadKind) -> &'static str {
+        match (self, kind) {
+            (SaveLoadMode::Save, SaveLoadKind::Game) => "Save game",
+            (SaveLoadMode::Load, SaveLoadKind::Game) => "Load game",
+            (SaveLoadMode::Save, SaveLoadKind::Custom) => "Save custom",
+            (SaveLoadMode::Load, SaveLoadKind::Custom) => "Load custom",
         }
     }
 
-    /// Label of the first entry in the actions column.
-    pub fn primary_action(&self) -> &'static str {
+    /// Label of the first entry in the actions column (the same for both
+    /// kinds: presets are saved and loaded like game states).
+    pub fn primary_action(&self, _kind: SaveLoadKind) -> &'static str {
         match self {
             SaveLoadMode::Save => "Save",
             SaveLoadMode::Load => "Load",
@@ -41,6 +56,8 @@ pub enum SaveLoadOrigin {
     #[default]
     MainMenu,
     Pause,
+    /// The settings menu (custom preset screens).
+    Settings,
 }
 
 /// Which column of the save/load screen holds the cursor.
@@ -68,6 +85,8 @@ const ACTION_COUNT: usize = 4;
 #[derive(Debug, Clone)]
 pub struct SaveLoad {
     mode: SaveLoadMode,
+    /// What the screen's slots hold (game states or custom presets).
+    kind: SaveLoadKind,
     origin: SaveLoadOrigin,
     section: SaveLoadSection,
     /// Cursor index within the current section (slots: 0..3, actions: 0..4).
@@ -85,9 +104,10 @@ pub struct SaveLoad {
 }
 
 impl SaveLoad {
-    fn new(mode: SaveLoadMode, origin: SaveLoadOrigin) -> Self {
+    fn new(mode: SaveLoadMode, kind: SaveLoadKind, origin: SaveLoadOrigin) -> Self {
         Self {
             mode,
+            kind,
             origin,
             section: SaveLoadSection::Slots,
             cursor: 0,
@@ -105,6 +125,11 @@ impl SaveLoad {
 
     pub fn origin(&self) -> SaveLoadOrigin {
         self.origin
+    }
+
+    /// What the screen's slots hold.
+    pub fn kind(&self) -> SaveLoadKind {
+        self.kind
     }
 
     pub fn section(&self) -> SaveLoadSection {
@@ -300,7 +325,7 @@ pub enum MenuAction {
     NoOp,
     NewGame,
     /// Open the save/load screen from its origin.
-    OpenSaveLoad(SaveLoadMode, SaveLoadOrigin),
+    OpenSaveLoad(SaveLoadMode, SaveLoadKind, SaveLoadOrigin),
     /// A name input is to be opened for this pending action (empty buffer
     /// for Save, pre-filled with the current name for Rename).
     StartNaming(SaveLoadQuestion),
@@ -316,17 +341,12 @@ impl Menu {
     pub fn selected_option(&self) -> u8 {
         match self.menu_type {
             MenuType::MainMenu => self.selected_option as u8,
-            MenuType::SettingsMenu => self.setting.selected_setting as u8,
+            // The settings' cursor is a row index, which matches the display
+            // order of `Settings::all_possibilities`.
+            MenuType::SettingsMenu => self.setting.selected_row() as u8,
             // The save/load screen draws through its dedicated accessors.
             MenuType::SaveLoad => self.save_load.as_ref().map_or(0, SaveLoad::cursor),
         }
-    }
-
-    pub fn next_difficulty(&mut self) {
-        self.setting.next_difficulty();
-    }
-    pub fn previous_difficulty(&mut self) {
-        self.setting.previous_difficulty();
     }
 
     #[cfg(test)]
@@ -351,6 +371,11 @@ impl Menu {
 
     pub fn settings(&self) -> Settings {
         self.setting
+    }
+
+    /// Replaces the user-set custom values (when loading saved settings).
+    pub fn set_custom(&mut self, custom: CustomSettings) {
+        self.setting.set_custom(custom);
     }
 
     pub fn all_possibilities(&self) -> Vec<String> {
@@ -380,19 +405,22 @@ impl Menu {
                     MenuAction::NoOp
                 }
                 SelectedOption::NewGame => MenuAction::NewGame,
-                SelectedOption::LoadGame => {
-                    MenuAction::OpenSaveLoad(SaveLoadMode::Load, SaveLoadOrigin::MainMenu)
-                }
+                SelectedOption::LoadGame => MenuAction::OpenSaveLoad(
+                    SaveLoadMode::Load,
+                    SaveLoadKind::Game,
+                    SaveLoadOrigin::MainMenu,
+                ),
             },
             MenuType::SettingsMenu => {
-                match self.selected_setting() {
-                    // Left/right change the difficulty; Enter/Space does nothing here.
-                    SelectedSetting::Difficulty => (),
-                    SelectedSetting::Back => {
-                        self.set_menu_type(MenuType::MainMenu);
-                    }
+                if self.setting.on_back() {
+                    self.set_menu_type(MenuType::MainMenu);
+                    MenuAction::NoOp
+                } else if let Some(mode) = self.setting.custom_screen_row() {
+                    MenuAction::OpenSaveLoad(mode, SaveLoadKind::Custom, SaveLoadOrigin::Settings)
+                } else {
+                    // Left/right change the difficulty and the custom values.
+                    MenuAction::NoOp
                 }
-                MenuAction::NoOp
             }
             MenuType::SaveLoad => self
                 .save_load
@@ -404,7 +432,7 @@ impl Menu {
     pub fn select_next_option(&mut self) {
         match self.menu_type {
             MenuType::MainMenu => self.selected_option.next_selection(),
-            MenuType::SettingsMenu => self.setting.selected_setting.next_selection(),
+            MenuType::SettingsMenu => self.setting.next_row(),
             // Cycles within the current save/load section.
             MenuType::SaveLoad => {
                 if let Some(sl) = &mut self.save_load {
@@ -417,7 +445,7 @@ impl Menu {
     pub fn select_previous_option(&mut self) {
         match self.menu_type {
             MenuType::MainMenu => self.selected_option.previous_selection(),
-            MenuType::SettingsMenu => self.setting.selected_setting.previous_selection(),
+            MenuType::SettingsMenu => self.setting.previous_row(),
             // Cycles within the current save/load section.
             MenuType::SaveLoad => {
                 if let Some(sl) = &mut self.save_load {
@@ -432,10 +460,7 @@ impl Menu {
     pub fn left_pressed(&mut self) {
         match self.menu_type {
             MenuType::MainMenu => (),
-            MenuType::SettingsMenu => match self.selected_setting() {
-                SelectedSetting::Difficulty => self.setting.previous_difficulty(),
-                SelectedSetting::Back => (),
-            },
+            MenuType::SettingsMenu => self.setting.left_pressed(),
             MenuType::SaveLoad => {
                 if let Some(sl) = &mut self.save_load {
                     sl.horizontal(false);
@@ -448,10 +473,7 @@ impl Menu {
     pub fn right_pressed(&mut self) {
         match self.menu_type {
             MenuType::MainMenu => (),
-            MenuType::SettingsMenu => match self.selected_setting() {
-                SelectedSetting::Difficulty => self.setting.next_difficulty(),
-                SelectedSetting::Back => (),
-            },
+            MenuType::SettingsMenu => self.setting.right_pressed(),
             MenuType::SaveLoad => {
                 if let Some(sl) = &mut self.save_load {
                     sl.horizontal(true);
@@ -480,15 +502,29 @@ impl Menu {
     }
 
     /// Opens the save/load screen from `origin`.
-    pub fn open_save_load(&mut self, mode: SaveLoadMode, origin: SaveLoadOrigin) {
-        self.save_load = Some(SaveLoad::new(mode, origin));
+    pub fn open_save_load(
+        &mut self,
+        mode: SaveLoadMode,
+        kind: SaveLoadKind,
+        origin: SaveLoadOrigin,
+    ) {
+        self.save_load = Some(SaveLoad::new(mode, kind, origin));
         self.menu_type = MenuType::SaveLoad;
     }
 
-    /// Closes the save/load screen (the main menu's state is restored).
+    /// Closes the save/load screen (returns to its origin screen).
     pub fn close_save_load(&mut self) {
+        let origin = self
+            .save_load
+            .as_ref()
+            .map_or(SaveLoadOrigin::MainMenu, |sl| sl.origin());
         self.save_load = None;
-        self.menu_type = MenuType::MainMenu;
+        // Back returns to the origin: the settings keep their cursor,
+        // anything else lands on the main menu.
+        self.menu_type = match origin {
+            SaveLoadOrigin::Settings => MenuType::SettingsMenu,
+            _ => MenuType::MainMenu,
+        };
     }
 
     // ------------------------------------------------------------------
@@ -498,8 +534,8 @@ impl Menu {
     /// The pause-screen options, in display order.
     pub fn pause_options(&self) -> Vec<String> {
         vec![
-            SaveLoadMode::Save.title().to_string(),
-            SaveLoadMode::Load.title().to_string(),
+            SaveLoadMode::Save.title(SaveLoadKind::Game).to_string(),
+            SaveLoadMode::Load.title(SaveLoadKind::Game).to_string(),
         ]
     }
 
@@ -521,14 +557,19 @@ impl Menu {
     /// Enter on the pause screen opens the corresponding save/load screen.
     pub fn pause_enter(&mut self) -> MenuAction {
         match self.pause_cursor {
-            0 => MenuAction::OpenSaveLoad(SaveLoadMode::Save, SaveLoadOrigin::Pause),
-            _ => MenuAction::OpenSaveLoad(SaveLoadMode::Load, SaveLoadOrigin::Pause),
+            0 => MenuAction::OpenSaveLoad(
+                SaveLoadMode::Save,
+                SaveLoadKind::Game,
+                SaveLoadOrigin::Pause,
+            ),
+            _ => MenuAction::OpenSaveLoad(
+                SaveLoadMode::Load,
+                SaveLoadKind::Game,
+                SaveLoadOrigin::Pause,
+            ),
         }
     }
 
-    pub fn selected_setting(&self) -> SelectedSetting {
-        self.setting.selected_setting
-    }
     pub fn set_menu_type(&mut self, menu_type: MenuType) {
         self.menu_type = menu_type
     }
@@ -542,62 +583,273 @@ pub enum SelectedOption {
     LoadGame,
 }
 
+/// User-set values for the Custom difficulty.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CustomSettings {
+    width: usize,
+    height: usize,
+    timestep_ms: usize,
+    growth_per_food: usize,
+}
+
+impl Default for CustomSettings {
+    fn default() -> Self {
+        // Normal-like starting values.
+        Self {
+            width: 25,
+            height: 25,
+            timestep_ms: 100,
+            growth_per_food: 4,
+        }
+    }
+}
+
+impl CustomSettings {
+    /// Speed range and step in milliseconds.
+    pub const MIN_SPEED_MS: usize = 10;
+    pub const MAX_SPEED_MS: usize = 1000;
+    const SPEED_STEP: usize = 10;
+    /// Board-size step (the bounds themselves come from SnakeLogic).
+    const SIZE_STEP: usize = 5;
+    /// Growth range and step in squares per food.
+    pub const MIN_GROWTH: usize = 1;
+    pub const MAX_GROWTH: usize = 10;
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    pub fn timestep_ms(&self) -> usize {
+        self.timestep_ms
+    }
+
+    pub fn growth_per_food(&self) -> usize {
+        self.growth_per_food
+    }
+
+    /// Whether all values are within their menu ranges (used when loading a
+    /// previously saved set, which could hold anything).
+    pub fn is_valid(&self) -> bool {
+        (SnakeLogic::MIN_WIDTH..=SnakeLogic::MAX_WIDTH).contains(&self.width)
+            && (SnakeLogic::MIN_HEIGHT..=SnakeLogic::MAX_HEIGHT).contains(&self.height)
+            && (Self::MIN_SPEED_MS..=Self::MAX_SPEED_MS).contains(&self.timestep_ms)
+            && (Self::MIN_GROWTH..=Self::MAX_GROWTH).contains(&self.growth_per_food)
+    }
+
+    /// Steps a value up or down within `[min, max]`, wrapping around.
+    fn step_value(value: usize, min: usize, max: usize, step: usize, up: bool) -> usize {
+        if up {
+            if value + step > max {
+                min
+            } else {
+                value + step
+            }
+        } else if value < min + step {
+            max
+        } else {
+            value - step
+        }
+    }
+}
+
+/// A named set of custom difficulty values stored in a preset slot (the
+/// custom save/load screens' payload, parallel to `save::SavedGame`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomPreset {
+    /// The user-chosen display name (same rules as game saves).
+    pub name: String,
+    pub settings: CustomSettings,
+}
+
+impl CustomPreset {
+    pub fn to_json(&self) -> Result<String, StorageError> {
+        serde_json::to_string(self).map_err(|e| StorageError::Parse(e.to_string()))
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, StorageError> {
+        serde_json::from_str::<Self>(json).map_err(|e| StorageError::Parse(e.to_string()))
+    }
+
+    /// Checks the preset is storable/loadable: the game saves' name rules
+    /// plus in-range values.
+    pub fn validate(&self) -> Result<(), StorageError> {
+        if self.name.is_empty() {
+            return Err(StorageError::Invalid(
+                "preset name must not be empty".into(),
+            ));
+        }
+        if self.name.len() > crate::save::MAX_NAME_LENGTH {
+            return Err(StorageError::Invalid(format!(
+                "preset name is longer than {} characters",
+                crate::save::MAX_NAME_LENGTH
+            )));
+        }
+        if self.name == "<Empty>" {
+            return Err(StorageError::Invalid(
+                "<Empty> is reserved for empty slots".into(),
+            ));
+        }
+        if !self.settings.is_valid() {
+            return Err(StorageError::Invalid(
+                "preset values are out of range".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Settings {
-    selected_setting: SelectedSetting,
+    /// Cursor row within the current row list (see `all_possibilities`).
+    selected_row: usize,
     difficulty: Difficulty,
+    custom: CustomSettings,
 }
 
 impl Settings {
+    /// Cursor row of the Save-custom and Load-custom entries (custom layout
+    /// only); they open the preset save/load screens.
+    const SAVE_ROW: usize = 5;
+    const LOAD_ROW: usize = 6;
+
     pub fn difficulty(&self) -> Difficulty {
         self.difficulty
     }
 
-    pub fn next_difficulty(&mut self) {
-        self.difficulty.next_difficulty();
+    /// The user-set Custom values (meaningful while the difficulty is
+    /// Custom).
+    pub fn custom(&self) -> CustomSettings {
+        self.custom
     }
 
-    pub fn previous_difficulty(&mut self) {
-        self.difficulty.previous_difficulty();
+    /// The cursor row (matches the display order of `all_possibilities`).
+    pub fn selected_row(&self) -> usize {
+        self.selected_row
+    }
+
+    /// Replaces the user-set custom values (when loading saved settings).
+    pub fn set_custom(&mut self, custom: CustomSettings) {
+        self.custom = custom;
+    }
+
+    /// Number of visible rows: the custom rows (Width, Height, Speed,
+    /// Growth, Save custom, Load custom) only exist while Custom is
+    /// selected.
+    fn row_count(&self) -> usize {
+        if self.difficulty == Difficulty::Custom {
+            8
+        } else {
+            2
+        }
+    }
+
+    /// Whether the cursor is on the Back row (the last one).
+    fn on_back(&self) -> bool {
+        self.selected_row + 1 == self.row_count()
+    }
+
+    /// Which preset screen the cursor's row opens (custom layout only):
+    /// Save or Load; None on every other row.
+    fn custom_screen_row(&self) -> Option<SaveLoadMode> {
+        if self.difficulty != Difficulty::Custom {
+            return None;
+        }
+        match self.selected_row {
+            Self::SAVE_ROW => Some(SaveLoadMode::Save),
+            Self::LOAD_ROW => Some(SaveLoadMode::Load),
+            _ => None,
+        }
+    }
+
+    fn next_row(&mut self) {
+        self.selected_row = (self.selected_row + 1) % self.row_count();
+    }
+
+    fn previous_row(&mut self) {
+        self.selected_row = (self.selected_row + self.row_count() - 1) % self.row_count();
+    }
+
+    pub fn left_pressed(&mut self) {
+        self.row_side(false);
+    }
+
+    pub fn right_pressed(&mut self) {
+        self.row_side(true);
+    }
+
+    /// Left/right on a row: Difficulty cycles the difficulty, the custom
+    /// rows step their value (wrapping within its range), Back does nothing.
+    fn row_side(&mut self, up: bool) {
+        match self.selected_row {
+            0 => {
+                if up {
+                    self.difficulty.next_difficulty();
+                } else {
+                    self.difficulty.previous_difficulty();
+                }
+                // Leaving Custom hides the custom rows: keep the cursor on
+                // a visible row.
+                if self.selected_row >= self.row_count() {
+                    self.selected_row = 0;
+                }
+            }
+            1 if self.difficulty == Difficulty::Custom => {
+                self.custom.width = CustomSettings::step_value(
+                    self.custom.width,
+                    SnakeLogic::MIN_WIDTH,
+                    SnakeLogic::MAX_WIDTH,
+                    CustomSettings::SIZE_STEP,
+                    up,
+                );
+            }
+            2 if self.difficulty == Difficulty::Custom => {
+                self.custom.height = CustomSettings::step_value(
+                    self.custom.height,
+                    SnakeLogic::MIN_HEIGHT,
+                    SnakeLogic::MAX_HEIGHT,
+                    CustomSettings::SIZE_STEP,
+                    up,
+                );
+            }
+            3 if self.difficulty == Difficulty::Custom => {
+                self.custom.timestep_ms = CustomSettings::step_value(
+                    self.custom.timestep_ms,
+                    CustomSettings::MIN_SPEED_MS,
+                    CustomSettings::MAX_SPEED_MS,
+                    CustomSettings::SPEED_STEP,
+                    up,
+                );
+            }
+            4 if self.difficulty == Difficulty::Custom => {
+                self.custom.growth_per_food = CustomSettings::step_value(
+                    self.custom.growth_per_food,
+                    CustomSettings::MIN_GROWTH,
+                    CustomSettings::MAX_GROWTH,
+                    1,
+                    up,
+                );
+            }
+            _ => (), // Back
+        }
     }
 
     pub fn all_possibilities(&self) -> Vec<String> {
-        SelectedSetting::all_possibilities()
-            .iter()
-            .map(|t| match t {
-                SelectedSetting::Difficulty => format!("Difficulty: {:?}", self.difficulty),
-                SelectedSetting::Back => "Back".to_string(),
-            })
-            .collect()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default, FromRepr, EnumCount, EnumIter)]
-#[repr(u8)]
-pub enum SelectedSetting {
-    #[default]
-    Difficulty,
-    Back,
-}
-
-impl SelectedSetting {
-    pub fn all_possibilities() -> Vec<SelectedSetting> {
-        SelectedSetting::iter().collect()
-    }
-
-    pub fn next_selection(&mut self) {
-        if Self::COUNT - 1 == *self as usize {
-            return *self = Self::from_repr(0).expect("Cannot Fail");
+        let mut rows = vec![format!("Difficulty: {:?}", self.difficulty)];
+        // The custom rows are only visible while Custom is selected.
+        if self.difficulty == Difficulty::Custom {
+            rows.push(format!("Width: {}", self.custom.width));
+            rows.push(format!("Height: {}", self.custom.height));
+            rows.push(format!("Speed: {} ms", self.custom.timestep_ms));
+            rows.push(format!("Growth: {}", self.custom.growth_per_food));
+            rows.push("Save custom".to_string());
+            rows.push("Load custom".to_string());
         }
-
-        *self = Self::from_repr((*self as u8) + 1).expect("Cannot Fail")
-    }
-
-    pub fn previous_selection(&mut self) {
-        if 0 == *self as usize {
-            return *self = Self::from_repr((Self::COUNT - 1) as u8).expect("Cannot Fail");
-        }
-        *self = Self::from_repr((*self as u8) - 1).expect("Cannot Fail")
+        rows.push("Back".to_string());
+        rows
     }
 }
 
@@ -612,6 +864,8 @@ pub enum Difficulty {
     Insane,
     ExtremelyEasy,
     Simple,
+    /// User-set board size, speed and growth (edited in the settings menu).
+    Custom,
 }
 
 impl Difficulty {
@@ -648,7 +902,7 @@ impl SelectedOption {
         match self {
             SelectedOption::NewGame => "New Game",
             SelectedOption::Settings => "Settings",
-            SelectedOption::LoadGame => SaveLoadMode::Load.title(),
+            SelectedOption::LoadGame => SaveLoadMode::Load.title(SaveLoadKind::Game),
         }
     }
 }

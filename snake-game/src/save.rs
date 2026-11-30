@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Direction,
     game::{GameDifficulty, SnakeGame},
+    snakelogic::SnakeLogic,
 };
 
 /// Current save file format version. Bump when the schema changes and add a
@@ -67,9 +68,9 @@ pub trait Storage {
 
 /// One saved game state. The snake's size is derived from `snake.len()`, and
 /// its score can be recomputed from it plus `growth_per_food` (see
-/// [`SnakeGame::score`]). Board size and speed are stored explicitly so a
-/// future custom difficulty (arbitrary size/speed) restores exactly, even if
-/// the enum variant's defaults ever change.
+/// [`SnakeGame::score`]). Board size and speed are stored explicitly so the
+/// custom difficulty (arbitrary size/speed) restores exactly, even if the
+/// enum variant's defaults ever change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedGame {
     pub version: u32,
@@ -141,12 +142,27 @@ impl SavedGame {
         }
         // The stored board must match the difficulty's board, otherwise the
         // restored game would play on a different size than it was saved at.
-        let (width, height) = self.difficulty.game_size();
-        if (self.width, self.height) != (width, height) {
-            return Err(StorageError::Invalid(format!(
-                "board {}x{} does not match {:?}'s {}x{}",
-                self.width, self.height, self.difficulty, width, height
-            )));
+        // A custom difficulty has no fixed board: only SnakeLogic's bounds
+        // apply. The per-cell checks below re-use these dimensions.
+        let (width, height) = (self.width, self.height);
+        if self.difficulty == GameDifficulty::Custom {
+            if width < SnakeLogic::MIN_WIDTH
+                || height < SnakeLogic::MIN_HEIGHT
+                || width > SnakeLogic::MAX_WIDTH
+                || height > SnakeLogic::MAX_HEIGHT
+            {
+                return Err(StorageError::Invalid(format!(
+                    "custom board {width}x{height} is out of bounds"
+                )));
+            }
+        } else {
+            let (fixed_width, fixed_height) = self.difficulty.game_size();
+            if (width, height) != (fixed_width, fixed_height) {
+                return Err(StorageError::Invalid(format!(
+                    "board {width}x{height} does not match {:?}'s {fixed_width}x{fixed_height}",
+                    self.difficulty
+                )));
+            }
         }
         if self.name.is_empty() {
             return Err(StorageError::Invalid("save name must not be empty".into()));

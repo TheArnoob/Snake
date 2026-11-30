@@ -23,6 +23,11 @@ mod tests;
 #[derive(bevy::prelude::Resource, Default)]
 struct GameWithMenuResource(GameWithMenu);
 
+/// Set after a confirmed quit on wasm (tabs cannot close themselves); the
+/// frame then draws a message telling the user to close the tab.
+#[derive(Resource, Default)]
+struct QuitMessage(bool);
+
 fn main() {
     let mut app = App::new();
     app.add_plugins(DefaultPlugins);
@@ -30,6 +35,8 @@ fn main() {
     app.init_resource::<GameWithMenuResource>();
 
     app.init_resource::<Entities>();
+
+    app.init_resource::<QuitMessage>();
 
     app.add_systems(Startup, (setup, attach_storage))
         .add_systems(
@@ -133,13 +140,23 @@ fn snake_escape_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
     game_with_menu.0.escape_pressed();
 }
 
-/// Quits the app when the user confirmed the quit question on the main menu.
+/// Quits the app when the user confirmed the quit question on the main
+/// menu. A wasm tab cannot be closed programmatically, so there the message
+/// is shown instead.
 fn snake_handle_quit(
     mut game_with_menu: ResMut<GameWithMenuResource>,
-    mut app_exit: MessageWriter<AppExit>,
+    #[cfg(not(target_family = "wasm"))] mut app_exit: MessageWriter<AppExit>,
+    #[cfg(target_family = "wasm")] mut quit_message: ResMut<QuitMessage>,
 ) {
     if game_with_menu.0.take_quit_requested() {
-        app_exit.write(AppExit::Success);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            app_exit.write(AppExit::Success);
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            quit_message.0 = true;
+        }
     }
 }
 
@@ -345,12 +362,18 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
 fn update_time(mut game_with_menu: ResMut<GameWithMenuResource>) {
     game_with_menu.0.update(Instant::now());
 }
+// The pooled queries and resources need one parameter each; the extra
+// QuitMessage puts this just over clippy's default limit.
+#[allow(clippy::too_many_arguments)]
 fn draw_frame(
     commands: Commands,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<ColorMaterial>>,
     mut entities: ResMut<Entities>,
     game_with_menu: ResMut<GameWithMenuResource>,
+    // Only ever true on wasm (see snake_handle_quit); natively the message
+    // block below is dead but compiles, which avoids cfg-gating the draw.
+    quit_message: ResMut<QuitMessage>,
     mut rect_query: Query<
         (
             &mut Transform,
@@ -393,4 +416,16 @@ fn draw_frame(
         text_query,
     };
     game_with_menu.0.draw(&mut frame);
+    // Shown after a confirmed quit on wasm: a tab cannot close itself, so
+    // the user closes it (the message never shows natively, where the app
+    // just exits).
+    if quit_message.0 {
+        frame.draw_text(
+            "Close the tab to close the game",
+            (230, 230, 230),
+            X_EXTENT as usize / 2,
+            Y_EXTENT as usize / 2,
+            snake_game::game_with_menu::TEXT_MENU as f32,
+        );
+    }
 }

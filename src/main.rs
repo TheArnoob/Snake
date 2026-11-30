@@ -5,7 +5,7 @@ use iced::widget::canvas::event::Status::{Captured, Ignored};
 use iced::widget::canvas::{Frame, Geometry, Text};
 use iced::{Color, Point, window};
 use iced::{Element, Fill, Font, Pixels, Rectangle, Renderer, Size, Subscription, Theme};
-use snake_game::game_with_menu::GameWithMenu;
+use snake_game::game_with_menu::{GameWithMenu, TEXT_MENU};
 use snake_game::traits::DrawableOn;
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
@@ -35,6 +35,9 @@ struct SnakeGUI {
     system_cache: iced::widget::canvas::Cache,
     now: Instant,
     game_with_menu: Arc<Mutex<GameWithMenu>>,
+    /// Set after a confirmed quit on wasm (tabs cannot close themselves);
+    /// the canvas then shows a message instead of the window closing.
+    quit_message: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +58,22 @@ fn close_window() -> Task<Message> {
 }
 
 impl SnakeGUI {
+    /// Reacts to a confirmed quit: natively the window closes; a wasm tab
+    /// cannot close itself, so the canvas shows a message telling the user
+    /// to close it themselves.
+    fn handle_quit(&mut self, quit: bool) -> Task<Message> {
+        if !quit {
+            return Task::none();
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.quit_message = true;
+            return Task::none();
+        }
+        #[cfg(not(target_family = "wasm"))]
+        close_window()
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick(now) => {
@@ -62,27 +81,24 @@ impl SnakeGUI {
                 self.game_with_menu.lock().expect("Poisoned").update(now);
                 self.system_cache.clear();
                 // A confirmed quit question closes the window.
-                if self
+                let quit = self
                     .game_with_menu
                     .lock()
                     .expect("Poisoned")
-                    .take_quit_requested()
-                {
-                    close_window()
-                } else {
-                    Task::none()
-                }
+                    .take_quit_requested();
+                self.handle_quit(quit)
             }
             // Escape is handled by the game: it goes back one screen (and
             // opens the quit question on the main menu); it never quits
             // directly.
             Message::Escape => {
-                let mut game = self.game_with_menu.lock().expect("Poisoned");
-                game.escape_pressed();
-                let quit = game.take_quit_requested();
-                drop(game);
+                let quit = {
+                    let mut game = self.game_with_menu.lock().expect("Poisoned");
+                    game.escape_pressed();
+                    game.take_quit_requested()
+                };
                 self.system_cache.clear();
-                if quit { close_window() } else { Task::none() }
+                self.handle_quit(quit)
             }
         }
     }
@@ -184,6 +200,19 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                 .lock()
                 .expect("Poisoned")
                 .draw(&mut IcedFrame(frame));
+            // Shown after a confirmed quit on wasm: a tab cannot close
+            // itself, so the user closes it (the message never shows
+            // natively, where the window just closes).
+            if self.quit_message {
+                let (x, y) = (frame.width() as usize / 2, frame.height() as usize / 2);
+                IcedFrame(frame).draw_text(
+                    "Close the tab to close the game",
+                    (230, 230, 230),
+                    x,
+                    y,
+                    TEXT_MENU as f32,
+                );
+            }
         });
 
         vec![my_snake]
@@ -275,6 +304,7 @@ impl Default for SnakeGUI {
             system_cache: Default::default(),
             now: Instant::now(),
             game_with_menu: Arc::new(Mutex::new(game_with_menu)),
+            quit_message: false,
         }
     }
 }

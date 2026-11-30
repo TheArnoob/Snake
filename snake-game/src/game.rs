@@ -38,6 +38,9 @@ pub enum GameDifficulty {
     VeryEasy,
     Simple,
     ExtremelyEasy,
+    /// User-set board size, speed and growth (see `SnakeGame::custom`); its
+    /// values live on the game instance, not on this enum.
+    Custom,
 }
 
 impl GameDifficulty {
@@ -60,6 +63,9 @@ impl GameDifficulty {
             GameDifficulty::VeryEasy => Self::TIMESTEP_VERYEASY,
             GameDifficulty::Simple => Self::TIMESTEP_SIMPLE,
             GameDifficulty::ExtremelyEasy => Self::TIMESTEP_EXTREMELYEASY,
+            // A custom game's speed is per-instance (see `SnakeGame::custom`);
+            // this fallback is only used if `new` is called with Custom.
+            GameDifficulty::Custom => Self::TIMESTEP_NORMAL,
         }
     }
 
@@ -73,6 +79,9 @@ impl GameDifficulty {
             GameDifficulty::VeryEasy => (8, 8),
             GameDifficulty::ExtremelyEasy => (5, 5),
             GameDifficulty::Simple => (20, 20),
+            // A custom game's size is per-instance (see `SnakeGame::custom`);
+            // this fallback is only used if `new` is called with Custom.
+            GameDifficulty::Custom => Self::Normal.game_size(),
         }
     }
 }
@@ -92,6 +101,31 @@ impl SnakeGame {
             last_game_result: GameResult::NoOp,
             timestep: difficulty.timestep(),
         }
+    }
+
+    /// Creates a custom-difficulty game with user-chosen board size, speed
+    /// and growth. Returns None for a size outside SnakeLogic's bounds, zero
+    /// growth, or a zero timestep.
+    pub fn custom(
+        width: usize,
+        height: usize,
+        growth_per_food: usize,
+        timestep: Duration,
+    ) -> Option<SnakeGame> {
+        if growth_per_food == 0 || timestep.is_zero() {
+            return None;
+        }
+        let mut snake_logic = SnakeLogic::new(width, height)?;
+        snake_logic.set_growth_per_food(growth_per_food);
+        Some(SnakeGame {
+            snake_logic,
+            difficulty: GameDifficulty::Custom,
+            now: Instant::now(),
+            paused: false,
+            last_logic_update: Instant::now(),
+            last_game_result: GameResult::NoOp,
+            timestep,
+        })
     }
 
     pub fn difficulty(&self) -> GameDifficulty {

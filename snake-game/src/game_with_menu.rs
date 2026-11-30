@@ -2,8 +2,8 @@ use crate::{
     Direction,
     game::{GameDifficulty, SnakeGame},
     menu::{
-        Difficulty, Menu, MenuAction, MenuType, SLOT_COUNT, SaveLoadOrigin, SaveLoadQuestion,
-        SaveLoadSection,
+        CustomPreset, Difficulty, Menu, MenuAction, MenuType, SLOT_COUNT, SaveLoadKind,
+        SaveLoadOrigin, SaveLoadQuestion, SaveLoadSection,
     },
     save::{MAX_NAME_LENGTH, SavedGame, Storage, StorageError},
     traits::DrawableOn,
@@ -54,6 +54,8 @@ pub struct GameWithMenu {
     /// Parsed state of the slot under the cursor, for the preview; None while
     /// no preview is shown.
     preview: Option<SavedGame>,
+    /// Same as `preview` for the custom-preset screens (text preview).
+    custom_preview: Option<CustomPreset>,
     /// The open confirmation question: None = closed, else which question
     /// and whether Yes is highlighted (No is the default answer).
     confirm: Option<(Confirm, bool)>,
@@ -73,6 +75,7 @@ impl GameWithMenu {
             name_prompt: None,
             naming_action: None,
             slot_names: [const { None }; SLOT_COUNT],
+            custom_preview: None,
             preview: None,
             confirm: None,
             quit_requested: false,
@@ -225,7 +228,7 @@ impl GameWithMenu {
                     self.answer_confirm();
                 } else if self.game.is_over() || self.game.is_won() {
                     // Space starts a new game at the selected difficulty.
-                    self.game = SnakeGame::new(self.menu_difficulty());
+                    self.game = self.start_game();
                 } else {
                     // Also resumes from the pause screen (its options use Enter).
                     self.game.change_paused()
@@ -327,10 +330,13 @@ impl GameWithMenu {
                         .save_load()
                         .map_or(SaveLoadOrigin::MainMenu, |sl| sl.origin());
                     self.menu.close_save_load();
-                    // Back returns to the screen the save/load screen came from.
+                    // Back returns to the screen the save/load screen came
+                    // from (its type was restored by close_save_load).
                     self.game_or_menu = match origin {
                         SaveLoadOrigin::Pause => GameOrMenu::InGame,
-                        SaveLoadOrigin::MainMenu => GameOrMenu::InMainMenu,
+                        SaveLoadOrigin::MainMenu | SaveLoadOrigin::Settings => {
+                            GameOrMenu::InMainMenu
+                        }
                     };
                 }
                 MenuType::SettingsMenu => self.menu.set_menu_type(MenuType::MainMenu),
@@ -386,6 +392,27 @@ impl GameWithMenu {
     /// The fixed storage key of slot `index` (0-based).
     pub fn slot_key(index: usize) -> String {
         format!("slot{}", index + 1)
+    }
+
+    /// The fixed storage key of a custom-preset slot (0-based), parallel to
+    /// the game saves' `slotN` keys.
+    fn custom_slot_key(index: usize) -> String {
+        format!("custom{}", index + 1)
+    }
+
+    /// The storage key of slot `index` for the screen's payload kind.
+    fn slot_key_for(kind: SaveLoadKind, index: usize) -> String {
+        match kind {
+            SaveLoadKind::Game => Self::slot_key(index),
+            SaveLoadKind::Custom => Self::custom_slot_key(index),
+        }
+    }
+
+    /// The payload kind of the open save/load screen (Game when closed).
+    fn screen_kind(&self) -> SaveLoadKind {
+        self.menu
+            .save_load()
+            .map_or(SaveLoadKind::Game, |sl| sl.kind())
     }
 
     /// The attached save/load backend. Frontends attach one at startup and
@@ -503,7 +530,17 @@ impl GameWithMenu {
         let saved = SavedGame::from_json(&String::from_utf8_lossy(&bytes))?;
         // Reject impossible states before touching the live game.
         saved.validate()?;
-        self.game = SnakeGame::new(saved.difficulty);
+        // A custom save carries its own board size and speed.
+        self.game = match saved.difficulty {
+            GameDifficulty::Custom => SnakeGame::custom(
+                saved.width,
+                saved.height,
+                saved.growth_per_food,
+                web_time::Duration::from_millis(saved.timestep_ms.into()),
+            )
+            .ok_or_else(|| StorageError::Invalid("invalid custom board".into()))?,
+            difficulty => SnakeGame::new(difficulty),
+        };
         self.game.restore_state(
             saved.snake,
             saved.food,
@@ -522,6 +559,94 @@ impl GameWithMenu {
     }
 
     // ------------------------------------------------------------------
+    // Custom presets: named custom-difficulty settings in `customN` slots,
+    // driven by the same save/load screens as game saves.
+    // ------------------------------------------------------------------
+
+    /// Saves the settings' current custom values as a named preset into the
+    /// slot selected on the save/load screen (fixed key `customN`).
+    fn save_custom_preset(&mut self, display_name: &str) -> Result<(), StorageError> {
+        let Some(slot) = self.selected_slot() else {
+            return Err(StorageError::Invalid("No slot selected".into()));
+        };
+        let preset = CustomPreset {
+            name: display_name.to_string(),
+            settings: self.menu.settings().custom(),
+        };
+        // Never persist a state that would fail validation on load.
+        preset.validate()?;
+        // No other slot may already use this name (case-sensitive).
+        let storage = self.storage_mut()?;
+        for i in 0..SLOT_COUNT {
+            if i == slot as usize {
+                continue;
+            }
+            let Ok(other_bytes) = storage.load(&Self::custom_slot_key(i)) else {
+                continue;
+            };
+            let Ok(other) = CustomPreset::from_json(&String::from_utf8_lossy(&other_bytes)) else {
+                continue;
+            };
+            if other.validate().is_ok() && other.name == preset.name {
+                return Err(StorageError::Invalid(format!(
+                    "slot {} already has a preset named {}",
+                    i + 1,
+                    preset.name
+                )));
+            }
+        }
+        let key = Self::custom_slot_key(slot as usize);
+        storage.save(&key, preset.to_json()?.as_bytes())
+    }
+
+    /// Loads the preset under `key` into the settings' custom values (the
+    /// live game is untouched).
+    fn load_custom_preset(&mut self, key: &str) -> Result<(), StorageError> {
+        let bytes = self.storage_mut()?.load(key)?;
+        let preset = CustomPreset::from_json(&String::from_utf8_lossy(&bytes))?;
+        // Reject impossible values before touching the settings.
+        preset.validate()?;
+        self.menu.set_custom(preset.settings);
+        Ok(())
+    }
+
+    /// Renames the selected slot's preset: load it, set the new name in the
+    /// payload and write it back under the same key.
+    fn rename_custom_preset(&mut self, new_name: &str) -> Result<(), StorageError> {
+        let Some(slot) = self.selected_slot() else {
+            return Err(StorageError::Invalid("no slot selected".into()));
+        };
+        let key = Self::custom_slot_key(slot as usize);
+        // One mutable borrow of the storage for the whole read-modify-write.
+        let storage = self.storage_mut()?;
+        let bytes = storage.load(&key)?;
+        let mut preset = CustomPreset::from_json(&String::from_utf8_lossy(&bytes))?;
+        // No other slot may already use this name (case-sensitive).
+        for i in 0..SLOT_COUNT {
+            if i == slot as usize {
+                continue;
+            }
+            let Ok(other_bytes) = storage.load(&Self::custom_slot_key(i)) else {
+                continue;
+            };
+            let Ok(other) = CustomPreset::from_json(&String::from_utf8_lossy(&other_bytes)) else {
+                continue;
+            };
+            if other.validate().is_ok() && other.name == new_name {
+                return Err(StorageError::Invalid(format!(
+                    "slot {} already has a preset named {}",
+                    i + 1,
+                    new_name
+                )));
+            }
+        }
+        preset.name = new_name.to_string();
+        // The renamed payload must still be a valid preset.
+        preset.validate()?;
+        storage.save(&key, preset.to_json()?.as_bytes())
+    }
+
+    // ------------------------------------------------------------------
     // Save/load screens: slot bookkeeping, naming and preview.
     // ------------------------------------------------------------------
 
@@ -534,15 +659,26 @@ impl GameWithMenu {
     /// menu's filled flags. A slot counts as empty when missing, unreadable
     /// or invalid.
     fn refresh_slots(&mut self) {
+        let kind = self.screen_kind();
         let mut names: [Option<String>; SLOT_COUNT] = [const { None }; SLOT_COUNT];
         if let Some(storage) = self.storage.as_deref_mut() {
             for (i, name_slot) in names.iter_mut().enumerate() {
-                let key = Self::slot_key(i);
+                let key = Self::slot_key_for(kind, i);
                 *name_slot = match storage.load(&key) {
-                    Ok(bytes) => SavedGame::from_json(&String::from_utf8_lossy(&bytes))
-                        .ok()
-                        .filter(|saved| saved.validate().is_ok())
-                        .map(|saved| saved.name),
+                    Ok(bytes) => match kind {
+                        SaveLoadKind::Game => {
+                            SavedGame::from_json(&String::from_utf8_lossy(&bytes))
+                                .ok()
+                                .filter(|saved| saved.validate().is_ok())
+                                .map(|saved| saved.name)
+                        }
+                        SaveLoadKind::Custom => {
+                            CustomPreset::from_json(&String::from_utf8_lossy(&bytes))
+                                .ok()
+                                .filter(|preset| preset.validate().is_ok())
+                                .map(|preset| preset.name)
+                        }
+                    },
                     Err(_) => None,
                 };
             }
@@ -554,6 +690,12 @@ impl GameWithMenu {
         self.menu.set_slots_filled(filled);
     }
 
+    /// Hides both preview caches (game saves and custom presets).
+    fn clear_previews(&mut self) {
+        self.preview = None;
+        self.custom_preview = None;
+    }
+
     /// Refreshes the preview cache: in the slots column it shows the slot
     /// under the cursor; once the cursor moves to the actions it keeps
     /// showing the Enter-selected slot. Nothing is shown while a name prompt
@@ -561,17 +703,17 @@ impl GameWithMenu {
     /// for empty/invalid slots.
     fn update_preview(&mut self) {
         let Some(sl) = self.menu.save_load() else {
-            self.preview = None;
+            self.clear_previews();
             return;
         };
         // The name prompt takes over the screen, so no preview while typing.
         if self.name_prompt.is_some() {
-            self.preview = None;
+            self.clear_previews();
             return;
         }
         // No preview while a confirmation question is open.
         if sl.question().is_some() {
-            self.preview = None;
+            self.clear_previews();
             return;
         }
         let Some(slot) = (if sl.section() != SaveLoadSection::Slots {
@@ -579,23 +721,40 @@ impl GameWithMenu {
         } else {
             Some(sl.cursor())
         }) else {
-            self.preview = None;
+            self.clear_previews();
             return;
         };
         if slot as usize >= SLOT_COUNT || self.slot_names[slot as usize].is_none() {
-            self.preview = None;
+            self.clear_previews();
             return;
         }
+        // Read the kind before borrowing the storage mutably.
+        let kind = self.screen_kind();
         let Some(storage) = self.storage.as_deref_mut() else {
             self.preview = None;
+            self.custom_preview = None;
             return;
         };
-        let key = Self::slot_key(slot as usize);
-        self.preview = match storage.load(&key) {
-            Ok(bytes) => SavedGame::from_json(&String::from_utf8_lossy(&bytes))
-                .ok()
-                .filter(|saved| saved.validate().is_ok()),
-            Err(_) => None,
+        let key = Self::slot_key_for(kind, slot as usize);
+        match storage.load(&key) {
+            Ok(bytes) => match kind {
+                SaveLoadKind::Game => {
+                    self.preview = SavedGame::from_json(&String::from_utf8_lossy(&bytes))
+                        .ok()
+                        .filter(|saved| saved.validate().is_ok());
+                    self.custom_preview = None;
+                }
+                SaveLoadKind::Custom => {
+                    self.custom_preview = CustomPreset::from_json(&String::from_utf8_lossy(&bytes))
+                        .ok()
+                        .filter(|preset| preset.validate().is_ok());
+                    self.preview = None;
+                }
+            },
+            Err(_) => {
+                self.preview = None;
+                self.custom_preview = None;
+            }
         };
     }
 
@@ -610,30 +769,24 @@ impl GameWithMenu {
             // No pending action (prompt opened by a test seam): just close it.
             return;
         };
-        match action {
-            SaveLoadQuestion::Save => {
-                if let Err(e) = self.save_selected_slot(&name) {
-                    self.menu.set_message(Some(e.to_string()));
-                    // Keep the buffer open so the name can be corrected.
-                    self.name_prompt = Some(name);
-                } else {
-                    self.refresh_slots();
-                    self.menu.set_message(None);
-                }
-            }
-            SaveLoadQuestion::Rename => match self.rename_selected_slot(&name) {
-                Ok(()) => {
-                    self.refresh_slots();
-                    self.menu.set_message(None);
-                }
-                Err(e) => {
-                    self.menu.set_message(Some(e.to_string()));
-                    // Keep the buffer open so the name can be corrected.
-                    self.name_prompt = Some(name);
-                }
-            },
+        let result = match (self.screen_kind(), action) {
+            (SaveLoadKind::Game, SaveLoadQuestion::Save) => self.save_selected_slot(&name),
+            (SaveLoadKind::Game, SaveLoadQuestion::Rename) => self.rename_selected_slot(&name),
+            (SaveLoadKind::Custom, SaveLoadQuestion::Save) => self.save_custom_preset(&name),
+            (SaveLoadKind::Custom, SaveLoadQuestion::Rename) => self.rename_custom_preset(&name),
             // Load/Delete never open a name prompt.
-            _ => {}
+            _ => Ok(()),
+        };
+        match result {
+            Ok(()) => {
+                self.refresh_slots();
+                self.menu.set_message(None);
+            }
+            Err(e) => {
+                self.menu.set_message(Some(e.to_string()));
+                // Keep the buffer open so the name can be corrected.
+                self.name_prompt = Some(name);
+            }
         }
         self.update_preview();
     }
@@ -709,14 +862,14 @@ impl GameWithMenu {
         match action {
             MenuAction::NoOp => (),
             MenuAction::NewGame => {
-                self.game = SnakeGame::new(self.menu_difficulty());
+                self.game = self.start_game();
                 self.game_or_menu = GameOrMenu::InGame;
             }
-            MenuAction::OpenSaveLoad(mode, origin) => {
+            MenuAction::OpenSaveLoad(mode, kind, origin) => {
                 // From the pause screen we park in InMainMenu so the save/load
                 // screen is drawn; CloseSaveLoad restores the paused game.
                 self.game_or_menu = GameOrMenu::InMainMenu;
-                self.menu.open_save_load(mode, origin);
+                self.menu.open_save_load(mode, kind, origin);
                 self.refresh_slots();
             }
             MenuAction::StartNaming(kind) => {
@@ -734,9 +887,14 @@ impl GameWithMenu {
             MenuAction::DoLoad => match self.selected_slot() {
                 None => self.menu.set_message(Some("select a slot first".into())),
                 Some(slot) => {
-                    let key = Self::slot_key(slot as usize);
-                    // load() already switched to the (paused) game.
-                    match self.load(&key) {
+                    let key = Self::slot_key_for(self.screen_kind(), slot as usize);
+                    let result = match self.screen_kind() {
+                        // load() already switched to the (paused) game.
+                        SaveLoadKind::Game => self.load(&key),
+                        // A preset only changes the settings' custom values.
+                        SaveLoadKind::Custom => self.load_custom_preset(&key),
+                    };
+                    match result {
                         Ok(()) => self.menu.close_save_load(),
                         Err(e) => self.menu.set_message(Some(e.to_string())),
                     }
@@ -745,7 +903,7 @@ impl GameWithMenu {
             MenuAction::DoDelete => match self.selected_slot() {
                 None => self.menu.set_message(Some("select a slot first".into())),
                 Some(slot) => {
-                    let key = Self::slot_key(slot as usize);
+                    let key = Self::slot_key_for(self.screen_kind(), slot as usize);
                     match self.delete_save(&key) {
                         Ok(()) => {
                             self.refresh_slots();
@@ -761,12 +919,12 @@ impl GameWithMenu {
                     .save_load()
                     .map_or(SaveLoadOrigin::MainMenu, |sl| sl.origin());
                 self.menu.close_save_load();
-                // Back returns to the origin: the paused game or the main
-                // menu (previously a pause-origin screen stranded the user on
-                // the main menu).
+                // Back returns to the origin: the paused game, the settings
+                // screen or the main menu (close_save_load restored the
+                // menu type).
                 self.game_or_menu = match origin {
                     SaveLoadOrigin::Pause => GameOrMenu::InGame,
-                    SaveLoadOrigin::MainMenu => GameOrMenu::InMainMenu,
+                    SaveLoadOrigin::MainMenu | SaveLoadOrigin::Settings => GameOrMenu::InMainMenu,
                 };
             }
         }
@@ -775,16 +933,30 @@ impl GameWithMenu {
         self.update_preview();
     }
 
-    fn menu_difficulty(&self) -> GameDifficulty {
-        match self.menu.settings().difficulty() {
-            Difficulty::Easy => GameDifficulty::Easy,
-            Difficulty::Normal => GameDifficulty::Normal,
-            Difficulty::Hard => GameDifficulty::Hard,
-            Difficulty::Extreme => GameDifficulty::Extreme,
-            Difficulty::Insane => GameDifficulty::Insane,
-            Difficulty::VeryEasy => GameDifficulty::VeryEasy,
-            Difficulty::ExtremelyEasy => GameDifficulty::ExtremelyEasy,
-            Difficulty::Simple => GameDifficulty::Simple,
+    /// Starts a game at the settings' difficulty. A custom difficulty uses
+    /// the user-set size, speed and growth; the menu clamps those values,
+    /// so an invalid combination falls back to a default game.
+    fn start_game(&self) -> SnakeGame {
+        let settings = self.menu.settings();
+        match settings.difficulty() {
+            Difficulty::Custom => {
+                let custom = settings.custom();
+                SnakeGame::custom(
+                    custom.width(),
+                    custom.height(),
+                    custom.growth_per_food(),
+                    web_time::Duration::from_millis(custom.timestep_ms() as u64),
+                )
+                .unwrap_or_default()
+            }
+            Difficulty::VeryEasy => SnakeGame::new(GameDifficulty::VeryEasy),
+            Difficulty::Easy => SnakeGame::new(GameDifficulty::Easy),
+            Difficulty::Normal => SnakeGame::new(GameDifficulty::Normal),
+            Difficulty::Hard => SnakeGame::new(GameDifficulty::Hard),
+            Difficulty::Extreme => SnakeGame::new(GameDifficulty::Extreme),
+            Difficulty::Insane => SnakeGame::new(GameDifficulty::Insane),
+            Difficulty::ExtremelyEasy => SnakeGame::new(GameDifficulty::ExtremelyEasy),
+            Difficulty::Simple => SnakeGame::new(GameDifficulty::Simple),
         }
     }
 
@@ -964,7 +1136,7 @@ impl GameWithMenu {
         // Title at double the screen's base size (both frontends already render
         // menu text bold, so only the size carries the emphasis).
         frame.draw_text(
-            sl.mode().title(),
+            sl.mode().title(sl.kind()),
             UNSELECTED_COLOR,
             w / 2,
             text_size as usize + 5,
@@ -994,7 +1166,7 @@ impl GameWithMenu {
         }
 
         // Action column: right quarter, vertically centered (Back is separate).
-        let actions = [sl.mode().primary_action(), "Rename", "Delete"];
+        let actions = [sl.mode().primary_action(sl.kind()), "Rename", "Delete"];
         for (i, action) in actions.iter().enumerate() {
             let highlighted = sl.section() == SaveLoadSection::Actions && sl.cursor() == i as u8;
             frame.draw_text(
@@ -1025,18 +1197,55 @@ impl GameWithMenu {
         );
 
         // Preview of the selected slot, between the two columns. Hidden while
-        // a confirmation question or a name prompt is displayed.
-        if let Some(saved) = &self.preview
-            && self.name_prompt.is_none()
-        {
-            Self::draw_preview(frame, saved, (w / 2 - w / 8, h / 2 - h / 4), (w / 4, h / 2));
-            frame.draw_text(
-                &format!("{:?}", saved.difficulty),
-                UNSELECTED_COLOR,
-                w / 2,
-                h / 2 - h / 4 - text_size as usize,
-                text_size as f32,
-            );
+        // a confirmation question or a name prompt is displayed. Game saves
+        // show a scaled board; presets show their values as text.
+        if self.name_prompt.is_none() {
+            match sl.kind() {
+                SaveLoadKind::Game => {
+                    if let Some(saved) = &self.preview {
+                        Self::draw_preview(
+                            frame,
+                            saved,
+                            (w / 2 - w / 8, h / 2 - h / 4),
+                            (w / 4, h / 2),
+                        );
+                        frame.draw_text(
+                            &format!("{:?}", saved.difficulty),
+                            UNSELECTED_COLOR,
+                            w / 2,
+                            h / 2 - h / 4 - text_size as usize,
+                            text_size as f32,
+                        );
+                    }
+                }
+                SaveLoadKind::Custom => {
+                    if let Some(preset) = &self.custom_preview {
+                        let c = preset.settings;
+                        frame.draw_text(
+                            "Custom",
+                            UNSELECTED_COLOR,
+                            w / 2,
+                            h / 2 - h / 4 - text_size as usize,
+                            text_size as f32,
+                        );
+                        let lines = [
+                            format!("Width: {}", c.width()),
+                            format!("Height: {}", c.height()),
+                            format!("Speed: {} ms", c.timestep_ms()),
+                            format!("Growth: {}", c.growth_per_food()),
+                        ];
+                        for (i, line) in lines.iter().enumerate() {
+                            frame.draw_text(
+                                line,
+                                UNSELECTED_COLOR,
+                                w / 2,
+                                h / 2 - h / 4 + i * gap,
+                                text_size as f32,
+                            );
+                        }
+                    }
+                }
+            }
         }
 
         // The question (or name prompt) sits below the slot/action columns,
@@ -1139,6 +1348,11 @@ impl GameWithMenu {
     /// Sets the screen directly (bypassing menu navigation).
     pub fn set_game_or_menu(&mut self, game_or_menu: GameOrMenu) {
         self.game_or_menu = game_or_menu;
+    }
+
+    /// Replaces the live game (test seam), e.g. with a custom-difficulty one.
+    pub fn set_game(&mut self, game: SnakeGame) {
+        self.game = game;
     }
 
     /// Restores the live game to a known mid-play state, keeping its current

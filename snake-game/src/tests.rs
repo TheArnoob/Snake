@@ -4,12 +4,12 @@ use web_time::{Duration, Instant};
 
 use crate::{
     Direction,
-    game::{GameDifficulty, MAX_CATCH_UP_STEPS},
+    game::{GameDifficulty, MAX_CATCH_UP_STEPS, SnakeGame},
     game_with_menu::{
         GameOrMenu, GameWithMenu, TEXT_BASE, TEXT_MENU, TEXT_SMALL, TEXT_TITLE, draw_snake_square,
     },
     internal::GameResult,
-    menu::{MenuType, SaveLoadSection, SelectedOption, SelectedSetting},
+    menu::{Difficulty, MenuType, SaveLoadKind, SaveLoadSection, SelectedOption},
     save,
     snakelogic::SnakeLogic,
     traits::DrawableOn,
@@ -653,6 +653,286 @@ fn catch_up_capped() {
     assert!(gwm.game().snake().len() <= 2 + MAX_CATCH_UP_STEPS);
 }
 
+////////////////////////////////////////////////////////////// Custom difficulty
+#[test]
+fn custom_game() {
+    let mut game = SnakeGame::custom(7, 9, 2, Duration::from_millis(50)).unwrap();
+    assert_eq!((game.width(), game.height()), (7, 9));
+    assert_eq!(game.growth_per_food(), 2);
+    assert_eq!(game.timestep(), Duration::from_millis(50));
+
+    // Plays like a fixed game: restore a known state and step it.
+    game.restore_state(
+        vec![(5, 8)],
+        (0, 0),
+        Direction::Right,
+        0,
+        2,
+        Duration::from_millis(50),
+    );
+    game.change_paused(); // restored games start paused
+    game.update(Instant::now() + Duration::from_millis(60));
+    assert_eq!(game.snake().back(), Some(&(6, 8)));
+}
+
+#[test]
+fn custom_invalid() {
+    // Sizes outside SnakeLogic's bounds, zero growth and zero timestep are
+    // all rejected.
+    assert!(SnakeGame::custom(0, 5, 2, Duration::from_millis(50)).is_none());
+    assert!(SnakeGame::custom(5, 200, 2, Duration::from_millis(50)).is_none());
+    assert!(SnakeGame::custom(5, 5, 0, Duration::from_millis(50)).is_none());
+    assert!(SnakeGame::custom(5, 5, 2, Duration::ZERO).is_none());
+}
+
+#[test]
+fn custom_save_roundtrip() {
+    let dir = std::env::temp_dir().join(format!("snake-custom-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut game = SnakeGame::custom(9, 7, 3, Duration::from_millis(120)).unwrap();
+    game.restore_state(
+        vec![(2, 2), (3, 2)],
+        (5, 5),
+        Direction::Right,
+        1,
+        3,
+        Duration::from_millis(120),
+    );
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.set_game(game);
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    assert!(gwm.save("slot1").is_ok());
+
+    // The custom board size, speed and growth survive the roundtrip.
+    let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
+    loaded.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    assert!(loaded.load("slot1").is_ok());
+    assert_eq!(loaded.game().difficulty(), GameDifficulty::Custom);
+    assert_eq!((loaded.game().width(), loaded.game().height()), (9, 7));
+    assert_eq!(loaded.game().growth_per_food(), 3);
+    assert_eq!(loaded.game().timestep(), Duration::from_millis(120));
+    assert_eq!(*loaded.game().snake(), *gwm.game().snake());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn custom_settings() {
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.down_pressed(); // Settings
+    gwm.enter_pressed(); // settings menu
+
+    // Cycle the difficulty from Normal to Custom (6 steps to the right).
+    for _ in 0..6 {
+        gwm.right_pressed();
+    }
+    assert_eq!(gwm.menu().settings().difficulty(), Difficulty::Custom);
+
+    // The custom rows appear and step their values with left/right.
+    gwm.down_pressed(); // Width
+    assert_eq!(gwm.menu().settings().selected_row(), 1);
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().width(), 30);
+    gwm.down_pressed(); // Height
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().height(), 30);
+    gwm.down_pressed(); // Speed
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().timestep_ms(), 110);
+    gwm.down_pressed(); // Growth
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().growth_per_food(), 5);
+
+    // Leaving Custom hides the custom rows and keeps the cursor valid.
+    for _ in 0..4 {
+        gwm.up_pressed(); // cursor back to the Difficulty row
+    }
+    gwm.left_pressed(); // Custom -> Simple
+    assert_eq!(gwm.menu().settings().difficulty(), Difficulty::Simple);
+    assert_eq!(gwm.menu().settings().selected_row(), 0);
+
+    // Back to Custom and out via Back; a new game uses the custom values.
+    gwm.right_pressed(); // Custom again
+    for _ in 0..7 {
+        gwm.down_pressed(); // cursor to Back (row 7)
+    }
+    gwm.enter_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::MainMenu);
+    gwm.up_pressed(); // New Game
+    gwm.enter_pressed();
+    assert_eq!((gwm.game().width(), gwm.game().height()), (30, 30));
+    assert_eq!(gwm.game().growth_per_food(), 5);
+    assert_eq!(gwm.game().timestep(), Duration::from_millis(110));
+}
+
+#[test]
+fn custom_preset_flow() {
+    let dir = std::env::temp_dir().join(format!("snake-preset-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+
+    // Settings -> Custom -> tweak the width -> Save custom row.
+    gwm.down_pressed();
+    gwm.enter_pressed(); // settings menu
+    for _ in 0..6 {
+        gwm.right_pressed(); // Custom
+    }
+    gwm.down_pressed(); // Width
+    gwm.right_pressed(); // 25 -> 30
+    for _ in 0..4 {
+        gwm.down_pressed(); // row 5 = Save custom
+    }
+    gwm.enter_pressed(); // opens the preset save screen
+    assert_eq!(gwm.menu().menu_type(), MenuType::SaveLoad);
+    assert_eq!(gwm.menu().save_load().unwrap().kind(), SaveLoadKind::Custom);
+
+    confirm_save_name(&mut gwm, "easy30");
+    assert_eq!(gwm.slot_names()[0].as_deref(), Some("easy30"));
+
+    // Esc returns to the settings screen, not the main menu.
+    gwm.escape_pressed();
+    assert_eq!(gwm.menu().menu_type(), MenuType::SettingsMenu);
+
+    // A fresh instance loads the preset through the Load-custom screen.
+    let mut fresh = GameWithMenu::new(GameDifficulty::Normal);
+    fresh.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+    fresh.down_pressed();
+    fresh.enter_pressed(); // settings menu
+    for _ in 0..6 {
+        fresh.right_pressed(); // Custom
+    }
+    for _ in 0..6 {
+        fresh.down_pressed(); // row 6 = Load custom
+    }
+    fresh.enter_pressed();
+    assert_eq!(
+        fresh.menu().save_load().unwrap().kind(),
+        SaveLoadKind::Custom
+    );
+    assert_eq!(fresh.slot_names()[0].as_deref(), Some("easy30"));
+
+    // Select slot 1, Load question, Yes.
+    fresh.enter_pressed();
+    fresh.right_pressed(); // actions column
+    fresh.enter_pressed();
+    fresh.down_pressed(); // Yes
+    fresh.enter_pressed();
+    // The loaded values land back on the settings screen.
+    assert_eq!(fresh.menu().menu_type(), MenuType::SettingsMenu);
+    assert_eq!(fresh.menu().settings().custom().width(), 30);
+    assert_eq!(fresh.menu().settings().custom().height(), 25);
+    assert_eq!(fresh.menu().settings().custom().timestep_ms(), 100);
+    assert_eq!(fresh.menu().settings().custom().growth_per_food(), 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn custom_preset_invalid_ignored() {
+    // A stored but invalid preset (out-of-range values) reads as an empty
+    // slot instead of loading.
+    let mut storage = Box::new(MemoryStorage::default());
+    storage
+        .save(
+            "custom1",
+            br#"{"name":"bad","settings":{"width":1000,"height":1000}}"#,
+        )
+        .unwrap();
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(storage);
+
+    gwm.down_pressed();
+    gwm.enter_pressed(); // settings menu
+    for _ in 0..6 {
+        gwm.right_pressed(); // Custom
+    }
+    for _ in 0..6 {
+        gwm.down_pressed(); // row 6 = Load custom
+    }
+    gwm.enter_pressed();
+    assert_eq!(gwm.slot_names()[0], None);
+    // Loading it anyway (cannot happen through the UI) leaves the defaults.
+    assert_eq!(gwm.menu().settings().custom().width(), 25);
+}
+
+#[test]
+fn custom_preset_rename_and_delete() {
+    let dir = std::env::temp_dir().join(format!("snake-preset-rd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+
+    // Save a preset named "one" through the Save-custom screen.
+    gwm.down_pressed();
+    gwm.enter_pressed(); // settings menu
+    for _ in 0..6 {
+        gwm.right_pressed(); // Custom
+    }
+    for _ in 0..5 {
+        gwm.down_pressed(); // row 5 = Save custom
+        gwm.enter_pressed(); // Changes every setting except for load.
+    }
+    confirm_save_name(&mut gwm, "one");
+    assert_eq!(gwm.slot_names()[0].as_deref(), Some("one"));
+
+    // Rename it to "two" (the prompt is pre-filled with the old name).
+    // Naming returns the cursor to the slots column, so cross to the
+    // actions and step down to Rename first.
+    gwm.right_pressed(); // actions column
+    gwm.down_pressed(); // Rename is the second action
+    gwm.enter_pressed();
+    gwm.down_pressed(); // Yes
+    gwm.enter_pressed();
+    for _ in 0..3 {
+        gwm.backspace_pressed(); // drop "one"
+    }
+    for c in "two".chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed();
+    assert_eq!(gwm.slot_names()[0].as_deref(), Some("two"));
+
+    // Delete it; the slot reads empty again. Naming returned the cursor to
+    // the slots column; cross over and step down to Delete.
+    gwm.right_pressed(); // actions column
+    gwm.down_pressed();
+    gwm.down_pressed(); // Delete is the third action
+    gwm.enter_pressed();
+    gwm.down_pressed(); // Yes
+    gwm.enter_pressed();
+    assert_eq!(gwm.slot_names()[0], None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn custom_preset_duplicate_name_rejected() {
+    let dir = std::env::temp_dir().join(format!("snake-preset-dup-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
+
+    // Open the Save-custom screen and save slot 1 as "one".
+    gwm.down_pressed();
+    gwm.enter_pressed();
+    for _ in 0..6 {
+        gwm.right_pressed(); // Custom
+    }
+    for _ in 0..5 {
+        gwm.down_pressed();
+    }
+    gwm.enter_pressed();
+    confirm_save_name(&mut gwm, "one");
+
+    // Slot 2 under the same name is rejected; slot 1 keeps its preset.
+    gwm.down_pressed(); // slot 2
+    confirm_save_name(&mut gwm, "one");
+    assert_eq!(gwm.slot_names()[1], None);
+    let msg = gwm.menu().save_load().unwrap().message().unwrap();
+    assert!(msg.contains("already has a preset named one"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 ////////////////////////////////////////////////////////////// Menu option cycling
 #[test]
 fn all() {
@@ -785,12 +1065,9 @@ fn arrows_on_back() {
     // Left/right on the Back row do nothing (only Difficulty reacts).
     let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
     game_with_menu.down_pressed();
-    game_with_menu.enter_pressed(); // settings menu, Difficulty selected by default
+    game_with_menu.enter_pressed(); // settings menu, Difficulty row selected
     game_with_menu.down_pressed(); // move to Back
-    assert_eq!(
-        game_with_menu.menu().selected_setting(),
-        SelectedSetting::Back
-    );
+    assert_eq!(game_with_menu.menu().settings().selected_row(), 1);
 
     let before = game_with_menu.menu().settings().difficulty();
     game_with_menu.left_pressed();
