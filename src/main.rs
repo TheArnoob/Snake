@@ -1,5 +1,6 @@
 use iced::event;
 use iced::keyboard::Key;
+use iced::keyboard::key::Named;
 use iced::task::Task;
 use iced::widget::canvas::event::Status::{Captured, Ignored};
 use iced::widget::canvas::{Frame, Geometry, Text};
@@ -7,6 +8,7 @@ use iced::{Color, Point, window};
 use iced::{Element, Fill, Font, Pixels, Rectangle, Renderer, Size, Subscription, Theme};
 use snake_game::game_with_menu::{GameWithMenu, TEXT_MENU};
 use snake_game::traits::DrawableOn;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
 
@@ -33,11 +35,12 @@ pub fn main() -> iced::Result {
 
 struct SnakeGUI {
     system_cache: iced::widget::canvas::Cache,
-    now: Instant,
     game_with_menu: Arc<Mutex<GameWithMenu>>,
     /// Set after a confirmed quit on wasm (tabs cannot close themselves);
-    /// the canvas then shows a message instead of the window closing.
-    quit_message: bool,
+    /// the canvas then shows a message instead of the window closing. An
+    /// atomic because the canvas event handler mutates it through `&self`.
+    /// Any further key input clears it again.
+    quit_message: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,7 +55,9 @@ impl Default for Message {
     }
 }
 
-/// The task that gracefully closes the window.
+/// The task that gracefully closes the window. Never built for wasm: a tab
+/// cannot be closed programmatically there (see `handle_quit`).
+#[cfg(not(target_family = "wasm"))]
 fn close_window() -> Task<Message> {
     window::get_oldest().and_then(window::close)
 }
@@ -67,7 +72,7 @@ impl SnakeGUI {
         }
         #[cfg(target_family = "wasm")]
         {
-            self.quit_message = true;
+            self.quit_message.store(true, Ordering::Relaxed);
             return Task::none();
         }
         #[cfg(not(target_family = "wasm"))]
@@ -77,7 +82,6 @@ impl SnakeGUI {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick(now) => {
-                self.now = now;
                 self.game_with_menu.lock().expect("Poisoned").update(now);
                 self.system_cache.clear();
                 // A confirmed quit question closes the window.
@@ -92,6 +96,9 @@ impl SnakeGUI {
             // opens the quit question on the main menu); it never quits
             // directly.
             Message::Escape => {
+                // Any input after the confirmed quit hides the message: the
+                // user navigates on instead.
+                self.quit_message.store(false, Ordering::Relaxed);
                 let quit = {
                     let mut game = self.game_with_menu.lock().expect("Poisoned");
                     game.escape_pressed();
@@ -202,9 +209,11 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                 .draw(&mut IcedFrame(frame));
             // Shown after a confirmed quit on wasm: a tab cannot close
             // itself, so the user closes it (the message never shows
-            // natively, where the window just closes).
-            if self.quit_message {
-                let (x, y) = (frame.width() as usize / 2, frame.height() as usize / 2);
+            // natively, where the window just closes). Placed in the lower
+            // quarter: the centered screens (menu options, hints) never
+            // reach there.
+            if self.quit_message.load(Ordering::Relaxed) {
+                let (x, y) = (frame.width() as usize / 2, frame.height() as usize * 3 / 4);
                 IcedFrame(frame).draw_text(
                     "Close the tab to close the game",
                     (230, 230, 230),
@@ -229,55 +238,51 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
             iced::widget::canvas::Event::Mouse(_event) => (Ignored, None),
             iced::widget::canvas::Event::Touch(_event) => (Ignored, None),
             iced::widget::canvas::Event::Keyboard(event) => match event {
-                iced::keyboard::Event::KeyPressed {
-                    key,
-                    modified_key: _modified_key,
-                    physical_key: _physical_key,
-                    location: _location,
-                    modifiers: _modifiers,
-                    text: _text,
-                } => {
-                    if key == Key::Named(iced::keyboard::key::Named::ArrowUp) {
-                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.up_pressed();
-                        (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::ArrowDown) {
-                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.down_pressed();
-                        (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::ArrowLeft) {
-                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.left_pressed();
-                        (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::ArrowRight) {
-                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.right_pressed();
-                        (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::Space) {
-                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.space_pressed();
-                        (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::Enter) {
-                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.enter_pressed();
-                        (Captured, Some(T::default()))
-                    } else if let Key::Character(text) = key {
+                iced::keyboard::Event::KeyPressed { key, .. } => {
+                    // Any handled key leaves the quit-message state.
+                    self.quit_message.store(false, Ordering::Relaxed);
+                    let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
+                    match key {
+                        Key::Named(Named::ArrowUp) => {
+                            game_with_menu.up_pressed();
+                            (Captured, Some(T::default()))
+                        }
+                        Key::Named(Named::ArrowDown) => {
+                            game_with_menu.down_pressed();
+                            (Captured, Some(T::default()))
+                        }
+                        Key::Named(Named::ArrowLeft) => {
+                            game_with_menu.left_pressed();
+                            (Captured, Some(T::default()))
+                        }
+                        Key::Named(Named::ArrowRight) => {
+                            game_with_menu.right_pressed();
+                            (Captured, Some(T::default()))
+                        }
+                        Key::Named(Named::Space) => {
+                            game_with_menu.space_pressed();
+                            (Captured, Some(T::default()))
+                        }
+                        Key::Named(Named::Enter) => {
+                            game_with_menu.enter_pressed();
+                            (Captured, Some(T::default()))
+                        }
+                        Key::Named(Named::Backspace) => {
+                            game_with_menu.backspace_pressed();
+                            (Captured, Some(T::default()))
+                        }
                         // Typed characters feed the save-name prompt; the game
                         // ignores them when no prompt is open.
-                        if let Some(c) = text.chars().next() {
-                            let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                            game_with_menu.input_char(c);
+                        Key::Character(text) => {
+                            if let Some(c) = text.chars().next() {
+                                game_with_menu.input_char(c);
+                            }
+                            (Captured, Some(T::default()))
                         }
-                        (Captured, Some(T::default()))
-                    } else if key == Key::Named(iced::keyboard::key::Named::Backspace) {
-                        let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                        game_with_menu.backspace_pressed();
-                        (Captured, Some(T::default()))
-                    } else {
                         // Escape is handled at the application level: it goes
                         // back one screen; quitting only happens through the
                         // confirmed quit question.
-                        (Ignored, None)
+                        _ => (Ignored, None),
                     }
                 }
                 iced::keyboard::Event::KeyReleased {
@@ -302,9 +307,8 @@ impl Default for SnakeGUI {
         game_with_menu.attach_storage(Box::new(snake_game::save::BrowserStorage::default()));
         Self {
             system_cache: Default::default(),
-            now: Instant::now(),
             game_with_menu: Arc::new(Mutex::new(game_with_menu)),
-            quit_message: false,
+            quit_message: AtomicBool::new(false),
         }
     }
 }

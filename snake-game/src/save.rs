@@ -182,6 +182,14 @@ impl SavedGame {
         if self.snake.is_empty() {
             return Err(StorageError::Invalid("empty snake".into()));
         }
+        // A live game only has direction None while the snake is a single
+        // cell (its starting state); a longer snake with direction None
+        // would duplicate its head cell on the very next step.
+        if self.direction == Direction::None && self.snake.len() > 1 {
+            return Err(StorageError::Invalid(
+                "multi-cell snake cannot have direction None".into(),
+            ));
+        }
         let mut cells = HashSet::new();
         for &(x, y) in &self.snake {
             if x >= width || y >= height {

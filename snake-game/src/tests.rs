@@ -1402,6 +1402,54 @@ fn over_msg_fits() {
 }
 
 #[test]
+fn tiny_frame() {
+    // Laying out any screen on a frame smaller than one text line must not
+    // panic on usize underflow (iced passes the real window size).
+    const W: usize = 1;
+    const H: usize = 1;
+    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+
+    let draw = |gwm: &GameWithMenu, stage: &str| {
+        let mut frame = RecordingFrame {
+            width: W,
+            height: H,
+            rects: Vec::new(),
+            texts: Vec::new(),
+        };
+        gwm.draw(&mut frame);
+        assert!(!frame.texts.is_empty(), "{} drew nothing", stage);
+    };
+
+    draw(&gwm, "main menu");
+    gwm.escape_pressed(); // quit question open
+    draw(&gwm, "quit question");
+    gwm.escape_pressed(); // close it
+
+    gwm.set_game_or_menu(GameOrMenu::InGame); // running game
+    draw(&gwm, "game");
+    gwm.space_pressed(); // pause screen
+    draw(&gwm, "pause");
+    gwm.escape_pressed(); // exit-run question
+    draw(&gwm, "exit-run question");
+    gwm.escape_pressed(); // close it
+    gwm.space_pressed(); // resume
+    drive_into_wall(&mut gwm); // game over
+    draw(&gwm, "game over");
+
+    gwm.enter_pressed(); // main menu
+    gwm.down_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed(); // save/load screen (empty slots)
+    draw(&gwm, "save/load");
+    gwm.enter_pressed(); // select slot 1
+    gwm.right_pressed(); // actions column
+    gwm.enter_pressed(); // open the Save question
+    draw(&gwm, "save question");
+    gwm.open_name_prompt();
+    draw(&gwm, "name prompt");
+}
+
+#[test]
 fn menu_centered() {
     // The option list is balanced around the frame's vertical center.
     let game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
@@ -1891,6 +1939,17 @@ fn load_from_menu() {
     assert!(gwm.load("slot1").is_ok());
     assert_eq!(gwm.game_or_menu(), GameOrMenu::InGame);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn none_direction() {
+    // A multi-cell snake with direction None (only possible in a
+    // hand-edited save) would duplicate its head cell on the next step;
+    // validation must reject it.
+    let gwm = armed_game();
+    let mut saved = SavedGame::from_game(gwm.game(), "none_dir".to_string());
+    saved.direction = Direction::None;
+    assert!(matches!(saved.validate(), Err(StorageError::Invalid(_))));
 }
 
 #[test]

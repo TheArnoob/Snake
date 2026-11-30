@@ -474,6 +474,13 @@ impl GameWithMenu {
         target: usize,
         saved: &SavedGame,
     ) -> Result<(), StorageError> {
+        if self.slot_name_reserved(SaveLoadKind::Game, target, &saved.name)? {
+            return Err(Self::name_conflict_err(
+                SaveLoadKind::Game,
+                target,
+                &saved.name,
+            ));
+        }
         let storage = self.storage_mut()?;
         for i in 0..SLOT_COUNT {
             if i == target {
@@ -488,13 +495,6 @@ impl GameWithMenu {
             if other.validate().is_err() {
                 continue; // Unreadable or invalid slots cannot conflict.
             }
-            if other.name == saved.name {
-                return Err(StorageError::Invalid(format!(
-                    "slot {} already has a save named {}",
-                    i + 1,
-                    saved.name
-                )));
-            }
             if Self::same_state(&other, saved) {
                 return Err(StorageError::Invalid(format!(
                     "slot {} already holds this exact game state",
@@ -503,6 +503,55 @@ impl GameWithMenu {
             }
         }
         Ok(())
+    }
+
+    /// Whether any slot other than `target` already holds a valid payload
+    /// named `name` (case-sensitive). Shared by game saves and custom
+    /// presets, which differ only in payload type and slot keys.
+    fn slot_name_reserved(
+        &mut self,
+        kind: SaveLoadKind,
+        target: usize,
+        name: &str,
+    ) -> Result<bool, StorageError> {
+        let storage = self.storage_mut()?;
+        for i in 0..SLOT_COUNT {
+            if i == target {
+                continue;
+            }
+            let Ok(bytes) = storage.load(&Self::slot_key_for(kind, i)) else {
+                continue;
+            };
+            let held_name = match kind {
+                SaveLoadKind::Game => SavedGame::from_json(&String::from_utf8_lossy(&bytes))
+                    .ok()
+                    .filter(|saved| saved.validate().is_ok())
+                    .map(|saved| saved.name),
+                SaveLoadKind::Custom => CustomPreset::from_json(&String::from_utf8_lossy(&bytes))
+                    .ok()
+                    .filter(|preset| preset.validate().is_ok())
+                    .map(|preset| preset.name),
+            };
+            if held_name.as_deref() == Some(name) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The error for a name another slot already uses (wording differs
+    /// between game saves and custom presets).
+    fn name_conflict_err(kind: SaveLoadKind, slot: usize, name: &str) -> StorageError {
+        let what = match kind {
+            SaveLoadKind::Game => "save",
+            SaveLoadKind::Custom => "preset",
+        };
+        StorageError::Invalid(format!(
+            "slot {} already has a {} named {}",
+            slot + 1,
+            what,
+            name
+        ))
     }
 
     /// Whether two saves describe the same board position. The display name is
@@ -576,27 +625,15 @@ impl GameWithMenu {
         // Never persist a state that would fail validation on load.
         preset.validate()?;
         // No other slot may already use this name (case-sensitive).
-        let storage = self.storage_mut()?;
-        for i in 0..SLOT_COUNT {
-            if i == slot as usize {
-                continue;
-            }
-            let Ok(other_bytes) = storage.load(&Self::custom_slot_key(i)) else {
-                continue;
-            };
-            let Ok(other) = CustomPreset::from_json(&String::from_utf8_lossy(&other_bytes)) else {
-                continue;
-            };
-            if other.validate().is_ok() && other.name == preset.name {
-                return Err(StorageError::Invalid(format!(
-                    "slot {} already has a preset named {}",
-                    i + 1,
-                    preset.name
-                )));
-            }
+        if self.slot_name_reserved(SaveLoadKind::Custom, slot as usize, display_name)? {
+            return Err(Self::name_conflict_err(
+                SaveLoadKind::Custom,
+                slot as usize,
+                display_name,
+            ));
         }
         let key = Self::custom_slot_key(slot as usize);
-        storage.save(&key, preset.to_json()?.as_bytes())
+        self.storage_mut()?.save(&key, preset.to_json()?.as_bytes())
     }
 
     /// Loads the preset under `key` into the settings' custom values (the
@@ -617,29 +654,18 @@ impl GameWithMenu {
             return Err(StorageError::Invalid("no slot selected".into()));
         };
         let key = Self::custom_slot_key(slot as usize);
+        // No other slot may already use this name (case-sensitive).
+        if self.slot_name_reserved(SaveLoadKind::Custom, slot as usize, new_name)? {
+            return Err(Self::name_conflict_err(
+                SaveLoadKind::Custom,
+                slot as usize,
+                new_name,
+            ));
+        }
         // One mutable borrow of the storage for the whole read-modify-write.
         let storage = self.storage_mut()?;
         let bytes = storage.load(&key)?;
         let mut preset = CustomPreset::from_json(&String::from_utf8_lossy(&bytes))?;
-        // No other slot may already use this name (case-sensitive).
-        for i in 0..SLOT_COUNT {
-            if i == slot as usize {
-                continue;
-            }
-            let Ok(other_bytes) = storage.load(&Self::custom_slot_key(i)) else {
-                continue;
-            };
-            let Ok(other) = CustomPreset::from_json(&String::from_utf8_lossy(&other_bytes)) else {
-                continue;
-            };
-            if other.validate().is_ok() && other.name == new_name {
-                return Err(StorageError::Invalid(format!(
-                    "slot {} already has a preset named {}",
-                    i + 1,
-                    new_name
-                )));
-            }
-        }
         preset.name = new_name.to_string();
         // The renamed payload must still be a valid preset.
         preset.validate()?;
@@ -798,30 +824,19 @@ impl GameWithMenu {
             return Err(StorageError::Invalid("no slot selected".into()));
         };
         let key = Self::slot_key(slot as usize);
+        // No other slot may already use this name (case-sensitive). Identical
+        // states cannot sit in two slots because saving rejects them.
+        if self.slot_name_reserved(SaveLoadKind::Game, slot as usize, new_name)? {
+            return Err(Self::name_conflict_err(
+                SaveLoadKind::Game,
+                slot as usize,
+                new_name,
+            ));
+        }
         // One mutable borrow of the storage for the whole read-modify-write.
         let storage = self.storage_mut()?;
         let bytes = storage.load(&key)?;
         let mut saved = SavedGame::from_json(&String::from_utf8_lossy(&bytes))?;
-        // No other slot may already use this name (case-sensitive). Identical
-        // states cannot sit in two slots because saving rejects them.
-        for i in 0..SLOT_COUNT {
-            if i == slot as usize {
-                continue;
-            }
-            let Ok(other_bytes) = storage.load(&Self::slot_key(i)) else {
-                continue;
-            };
-            let Ok(other) = SavedGame::from_json(&String::from_utf8_lossy(&other_bytes)) else {
-                continue;
-            };
-            if other.validate().is_ok() && other.name == new_name {
-                return Err(StorageError::Invalid(format!(
-                    "slot {} already has a save named {}",
-                    i + 1,
-                    new_name
-                )));
-            }
-        }
         saved.name = new_name.to_string();
         // The renamed payload must still describe a valid save.
         saved.validate()?;
@@ -981,6 +996,8 @@ impl GameWithMenu {
 
                 if self.on_pause_screen() {
                     // Pause screen: save/load options centered, resume hint below.
+                    // saturating_sub: a frame smaller than one text line must not
+                    // panic on underflow (iced passes the real window size).
                     let options = self.menu.pause_options();
                     let span = (options.len() - 1) * gap;
                     for (i, option) in options.iter().enumerate() {
@@ -993,7 +1010,7 @@ impl GameWithMenu {
                             option,
                             color_rgb,
                             frame.width() / 2,
-                            frame.height() / 2 - span / 2 + i * gap,
+                            (frame.height() / 2).saturating_sub(span / 2) + i * gap,
                             TEXT_MENU as f32,
                         );
                     }
@@ -1043,7 +1060,7 @@ impl GameWithMenu {
                         "Game Over. Press space to start a new game",
                         (255, 0, 0),
                         frame.width() / 2,
-                        frame.height() / 2 - small_gap / 2,
+                        (frame.height() / 2).saturating_sub(small_gap / 2),
                         TEXT_SMALL as f32,
                     );
                     frame.draw_text(
@@ -1062,7 +1079,7 @@ impl GameWithMenu {
                         "You win! Press space to start a new game",
                         (0, 255, 0),
                         frame.width() / 2,
-                        frame.height() / 2 - small_gap / 2,
+                        (frame.height() / 2).saturating_sub(small_gap / 2),
                         TEXT_SMALL as f32,
                     );
                     frame.draw_text(
@@ -1086,7 +1103,8 @@ impl GameWithMenu {
                 let options = self.menu.all_possibilities();
                 // Center the option list vertically on the frame: the first
                 // option starts half a span above center so the whole list is
-                // balanced around it instead of hanging below.
+                // balanced around it instead of hanging below. saturating_sub:
+                // a frame smaller than one text line must not panic.
                 let span = (options.len() - 1) * gap;
                 for (i, option) in options.iter().enumerate() {
                     let color_rgb = if i == self.menu.selected_option() as usize {
@@ -1099,7 +1117,7 @@ impl GameWithMenu {
                         option,
                         color_rgb,
                         frame.width() / 2,
-                        frame.height() / 2 - span / 2 + i * gap,
+                        (frame.height() / 2).saturating_sub(span / 2) + i * gap,
                         TEXT_MENU as f32,
                     );
                 }
@@ -1143,7 +1161,8 @@ impl GameWithMenu {
             TEXT_TITLE as f32,
         );
 
-        // Slot column: left quarter, vertically centered.
+        // Slot column: left quarter, vertically centered (saturating_sub: a
+        // frame smaller than one text line must not panic).
         let span = (SLOT_COUNT - 1) * gap;
         for i in 0..SLOT_COUNT {
             let label = self.slot_names[i]
@@ -1160,7 +1179,7 @@ impl GameWithMenu {
                     UNSELECTED_COLOR
                 },
                 w / 4,
-                h / 2 - span / 2 + i * gap,
+                (h / 2).saturating_sub(span / 2) + i * gap,
                 text_size as f32,
             );
         }
@@ -1177,7 +1196,7 @@ impl GameWithMenu {
                     UNSELECTED_COLOR
                 },
                 3 * w / 4,
-                h / 2 - span / 2 + i * gap,
+                (h / 2).saturating_sub(span / 2) + i * gap,
                 text_size as f32,
             );
         }
@@ -1192,7 +1211,7 @@ impl GameWithMenu {
                 UNSELECTED_COLOR
             },
             w / 2,
-            h - text_size as usize,
+            h.saturating_sub(text_size as usize),
             text_size as f32,
         );
 
@@ -1213,7 +1232,7 @@ impl GameWithMenu {
                             &format!("{:?}", saved.difficulty),
                             UNSELECTED_COLOR,
                             w / 2,
-                            h / 2 - h / 4 - text_size as usize,
+                            (h / 2 - h / 4).saturating_sub(text_size as usize),
                             text_size as f32,
                         );
                     }
@@ -1225,7 +1244,7 @@ impl GameWithMenu {
                             "Custom",
                             UNSELECTED_COLOR,
                             w / 2,
-                            h / 2 - h / 4 - text_size as usize,
+                            (h / 2 - h / 4).saturating_sub(text_size as usize),
                             text_size as f32,
                         );
                         let lines = [
@@ -1288,7 +1307,7 @@ impl GameWithMenu {
                 message,
                 (255, 0, 0),
                 w / 2,
-                h - text_size as usize * 3,
+                h.saturating_sub(text_size as usize * 3),
                 text_size as f32,
             );
         }
@@ -1404,7 +1423,7 @@ fn draw_answers<T: DrawableOn>(frame: &mut T, answer_yes: bool, x: usize, y: usi
         } else {
             UNSELECTED_COLOR
         },
-        x - 60,
+        x.saturating_sub(60),
         y,
         TEXT_BASE as f32,
     );

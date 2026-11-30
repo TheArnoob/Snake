@@ -229,6 +229,7 @@ fn escape_quits() {
     app.add_message::<AppExit>();
     app.init_resource::<GameWithMenuResource>();
     app.init_resource::<QuitMessage>();
+    app.init_resource::<ButtonInput<KeyCode>>();
     app.add_systems(Update, snake_handle_quit);
 
     // Escape on the main menu opens the quit question; Yes is highlighted
@@ -307,4 +308,36 @@ fn stale_preview_hidden() {
     for (v, _) in vis.iter(app.world()) {
         assert!(matches!(*v, Visibility::Hidden));
     }
+}
+
+////////////////////////////////////////////////////////////// Quit message hides on input
+/// After a confirmed quit the wasm quit message shows; any further key
+/// input must hide it again. The confirming Enter itself keeps it.
+#[test]
+fn quit_message_hides_on_input() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_message::<AppExit>();
+    app.init_resource::<GameWithMenuResource>();
+    app.init_resource::<ButtonInput<KeyCode>>();
+    app.insert_resource(QuitMessage(true));
+    app.add_systems(Update, snake_handle_quit);
+
+    // A key press with nothing requested clears the message…
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Enter);
+    app.update();
+    assert!(!app.world().resource::<QuitMessage>().0);
+
+    // …while a confirmed quit wins over the input branch: the message flag
+    // is only ever set on wasm; natively the quit branch exits the app.
+    {
+        let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+        gwm.0.escape_pressed();
+        gwm.0.up_pressed();
+        gwm.0.enter_pressed();
+    }
+    app.update();
+    assert_eq!(app.world().resource::<Messages<AppExit>>().len(), 1);
 }

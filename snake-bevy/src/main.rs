@@ -145,8 +145,9 @@ fn snake_escape_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
 /// is shown instead.
 fn snake_handle_quit(
     mut game_with_menu: ResMut<GameWithMenuResource>,
+    input: Res<ButtonInput<KeyCode>>,
+    mut quit_message: ResMut<QuitMessage>,
     #[cfg(not(target_family = "wasm"))] mut app_exit: MessageWriter<AppExit>,
-    #[cfg(target_family = "wasm")] mut quit_message: ResMut<QuitMessage>,
 ) {
     if game_with_menu.0.take_quit_requested() {
         #[cfg(not(target_family = "wasm"))]
@@ -157,6 +158,10 @@ fn snake_handle_quit(
         {
             quit_message.0 = true;
         }
+    } else if input.get_just_pressed().next().is_some() {
+        // Any key input after a confirmed quit hides the message again
+        // (only ever true on wasm; native never sets it).
+        quit_message.0 = false;
     }
 }
 
@@ -275,15 +280,6 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
                 self.entities.used_text.push(text_entity.id());
             }
         }
-
-        //   Going over all leftover text and then doing the following:
-        self.entities.unused_text.iter().for_each(|entity| {
-            //   Destructuring queries entity
-            let (_transform, mut vis, _, _, _) =
-                self.text_query.get_mut(*entity).expect("Cannot fail");
-            //   Changing their visibility to invisible
-            *vis = Visibility::Hidden;
-        });
     }
     fn height(&self) -> usize {
         Y_EXTENT as usize
@@ -347,15 +343,6 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
                 self.entities.used_rects.push(rectangle_entity.id());
             }
         }
-
-        //   Going over all leftover rectangles and then doing the following:
-        self.entities.unused_rects.iter().for_each(|entity| {
-            //   Destructuring queries entity
-            let (_transform, mut vis, _, _) =
-                self.rect_query.get_mut(*entity).expect("Cannot fail");
-            //   Changing their visibility to invisible
-            *vis = Visibility::Hidden;
-        });
     }
 }
 
@@ -418,13 +405,14 @@ fn draw_frame(
     game_with_menu.0.draw(&mut frame);
     // Shown after a confirmed quit on wasm: a tab cannot close itself, so
     // the user closes it (the message never shows natively, where the app
-    // just exits).
+    // just exits). Placed in the lower quarter: the centered screens (menu
+    // options, hints) never reach there.
     if quit_message.0 {
         frame.draw_text(
             "Close the tab to close the game",
             (230, 230, 230),
             X_EXTENT as usize / 2,
-            Y_EXTENT as usize / 2,
+            Y_EXTENT as usize * 3 / 4,
             snake_game::game_with_menu::TEXT_MENU as f32,
         );
     }

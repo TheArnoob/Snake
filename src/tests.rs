@@ -167,3 +167,24 @@ fn storage_attached() {
     assert!(gwm.save("slot1").is_ok());
     assert!(gwm.delete_save("slot1").is_ok());
 }
+
+////////////////////////////////////////////////////////////// Quit message hides on input
+/// After a confirmed quit the wasm quit message shows; any further key
+/// input (navigating on) must hide it again. Ticks do not.
+#[test]
+fn quit_message_hides_on_input() {
+    use std::sync::atomic::Ordering;
+    let mut gui = SnakeGUI::default();
+    gui.quit_message.store(true, Ordering::Relaxed);
+    // Enter into a menu (canvas key path) clears it…
+    press_key(&gui, Key::Named(Named::Enter));
+    assert!(!gui.quit_message.load(Ordering::Relaxed));
+    // …as does Escape (application-level path)…
+    gui.quit_message.store(true, Ordering::Relaxed);
+    let _task = SnakeGUI::update(&mut gui, Message::Escape);
+    assert!(!gui.quit_message.load(Ordering::Relaxed));
+    // …while ticks leave the message in place.
+    gui.quit_message.store(true, Ordering::Relaxed);
+    let _task = SnakeGUI::update(&mut gui, Message::default());
+    assert!(gui.quit_message.load(Ordering::Relaxed));
+}
