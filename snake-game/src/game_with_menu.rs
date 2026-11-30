@@ -65,23 +65,6 @@ pub struct GameWithMenu {
 }
 
 impl GameWithMenu {
-    #[cfg(test)]
-    pub fn new(difficulty: GameDifficulty) -> Self {
-        GameWithMenu {
-            game: SnakeGame::new(difficulty),
-            menu: Menu::new(),
-            game_or_menu: GameOrMenu::InMainMenu,
-            storage: None,
-            name_prompt: None,
-            naming_action: None,
-            slot_names: [const { None }; SLOT_COUNT],
-            custom_preview: None,
-            preview: None,
-            confirm: None,
-            quit_requested: false,
-        }
-    }
-
     /// The live game (read-only; tests use the `#[cfg(test)]` seams below).
     pub fn game(&self) -> &SnakeGame {
         &self.game
@@ -108,13 +91,9 @@ impl GameWithMenu {
     }
 
     pub fn update(&mut self, now: web_time::Instant) {
-        match self.game_or_menu {
-            GameOrMenu::InGame => {
-                self.game.update(now);
-            }
-            GameOrMenu::InMainMenu => {
-                self.menu.update(now);
-            }
+        // Only the live game ticks; menus are purely event-driven.
+        if self.game_or_menu == GameOrMenu::InGame {
+            self.game.update(now);
         }
     }
 

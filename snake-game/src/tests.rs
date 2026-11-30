@@ -630,7 +630,7 @@ fn game_status() {
 fn catch_up_steps() {
     // A slow frame (2.5 timesteps long) must move the snake two cells,
     // not just one.
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.set_game_or_menu(GameOrMenu::InGame);
     gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 0);
     let ts = gwm.game().timestep();
@@ -643,7 +643,7 @@ fn catch_up_steps() {
 fn catch_up_capped() {
     // A huge gap (suspended process) must not move the snake to its death:
     // steps are capped and the clock resyncs.
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.set_game_or_menu(GameOrMenu::InGame);
     gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 0);
     let ts = gwm.game().timestep();
@@ -699,14 +699,14 @@ fn custom_save_roundtrip() {
         3,
         Duration::from_millis(120),
     );
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.set_game(game);
     gwm.set_game_or_menu(GameOrMenu::InGame);
     gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     assert!(gwm.save("slot1").is_ok());
 
     // The custom board size, speed and growth survive the roundtrip.
-    let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
+    let mut loaded = GameWithMenu::default();
     loaded.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     assert!(loaded.load("slot1").is_ok());
     assert_eq!(loaded.game().difficulty(), GameDifficulty::Custom);
@@ -719,7 +719,7 @@ fn custom_save_roundtrip() {
 
 #[test]
 fn custom_settings() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.down_pressed(); // Settings
     gwm.enter_pressed(); // settings menu
 
@@ -770,7 +770,7 @@ fn custom_settings() {
 fn custom_preset_flow() {
     let dir = std::env::temp_dir().join(format!("snake-preset-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
 
     // Settings -> Custom -> tweak the width -> Save custom row.
@@ -796,7 +796,7 @@ fn custom_preset_flow() {
     assert_eq!(gwm.menu().menu_type(), MenuType::SettingsMenu);
 
     // A fresh instance loads the preset through the Load-custom screen.
-    let mut fresh = GameWithMenu::new(GameDifficulty::Normal);
+    let mut fresh = GameWithMenu::default();
     fresh.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     fresh.down_pressed();
     fresh.enter_pressed(); // settings menu
@@ -839,7 +839,7 @@ fn custom_preset_invalid_ignored() {
             br#"{"name":"bad","settings":{"width":1000,"height":1000}}"#,
         )
         .unwrap();
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(storage);
 
     gwm.down_pressed();
@@ -860,7 +860,7 @@ fn custom_preset_invalid_ignored() {
 fn custom_preset_rename_and_delete() {
     let dir = std::env::temp_dir().join(format!("snake-preset-rd-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
 
     // Save a preset named "one" through the Save-custom screen.
@@ -909,7 +909,7 @@ fn custom_preset_rename_and_delete() {
 fn custom_preset_duplicate_name_rejected() {
     let dir = std::env::temp_dir().join(format!("snake-preset-dup-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
 
     // Open the Save-custom screen and save slot 1 as "one".
@@ -955,7 +955,7 @@ fn all() {
 ////////////////////////////////////////////////////////////// GameWithMenu input routing
 #[test]
 fn up_test() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     // Up from the first option wraps to the last one (LoadGame).
     game_with_menu.up_pressed();
@@ -971,7 +971,7 @@ fn up_test() {
 
 #[test]
 fn right_test() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     game_with_menu.right_pressed();
     assert_eq!(
@@ -985,7 +985,7 @@ fn right_test() {
 }
 #[test]
 fn left_test() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     game_with_menu.left_pressed();
     assert_eq!(
@@ -999,7 +999,7 @@ fn left_test() {
 }
 #[test]
 fn down_test() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.down_pressed();
 
     assert_eq!(
@@ -1014,7 +1014,7 @@ fn down_test() {
 #[test]
 fn enter_or_space_test() {
     // In the main menu, both keys start a new game.
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InMainMenu);
     game_with_menu.space_pressed();
     assert_eq!(
@@ -1024,13 +1024,13 @@ fn enter_or_space_test() {
     assert!(!game_with_menu.game().is_paused());
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InGame);
 
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.enter_pressed();
     assert_eq!(game_with_menu.game_or_menu(), GameOrMenu::InGame);
 
     // In an ongoing game Space toggles pause; Enter on the pause screen
     // picks a save/load option instead of resuming.
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     game_with_menu.space_pressed();
     assert!(game_with_menu.game().is_paused());
@@ -1042,7 +1042,7 @@ fn enter_or_space_test() {
 #[test]
 fn enter_on_difficulty() {
     // Enter/Space on the Difficulty row no longer changes it (left/right do).
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.down_pressed(); // select "Settings" in the main menu
     game_with_menu.enter_pressed(); // open the settings menu
     assert_eq!(game_with_menu.menu().menu_type(), MenuType::SettingsMenu);
@@ -1063,7 +1063,7 @@ fn enter_on_difficulty() {
 #[test]
 fn arrows_on_back() {
     // Left/right on the Back row do nothing (only Difficulty reacts).
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.down_pressed();
     game_with_menu.enter_pressed(); // settings menu, Difficulty row selected
     game_with_menu.down_pressed(); // move to Back
@@ -1089,7 +1089,7 @@ fn drive_into_wall(game_with_menu: &mut GameWithMenu) {
 #[test]
 fn finish_keys() {
     // Space starts a new game and stays in-game.
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     drive_into_wall(&mut game_with_menu);
     assert!(game_with_menu.game().is_over());
     game_with_menu.space_pressed();
@@ -1098,7 +1098,7 @@ fn finish_keys() {
     assert_eq!(game_with_menu.game().score(), 0);
 
     // Enter returns to the main menu instead.
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     drive_into_wall(&mut game_with_menu);
     assert!(game_with_menu.game().is_over());
     game_with_menu.enter_pressed();
@@ -1108,7 +1108,7 @@ fn finish_keys() {
 ////////////////////////////////////////////////////////////// Escape navigation
 #[test]
 fn escape_navigates() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
 
     // Main menu: Escape opens the quit question, again closes it.
     gwm.escape_pressed();
@@ -1155,7 +1155,7 @@ fn escape_navigates() {
 
 #[test]
 fn escape_quit_question() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.escape_pressed(); // open the quit question
 
     // The default answer is No: confirming does not quit.
@@ -1196,7 +1196,7 @@ fn back_to_pause() {
 ////////////////////////////////////////////////////////////// Exit-run question
 #[test]
 fn exit_run_question() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.enter_pressed(); // start a game
     gwm.space_pressed(); // pause
     gwm.escape_pressed(); // asks before leaving the run
@@ -1215,13 +1215,13 @@ fn exit_run_question() {
     assert_eq!(gwm.game_or_menu(), GameOrMenu::InMainMenu);
 
     // The question text is drawn on the pause screen.
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.set_game_or_menu(GameOrMenu::InGame);
     gwm.space_pressed(); // pause
     gwm.escape_pressed();
     let mut frame = RecordingFrame {
         width: 1220,
-        height: 620,
+        height: 610,
         rects: Vec::new(),
         texts: Vec::new(),
     };
@@ -1268,7 +1268,7 @@ impl DrawableOn for RecordingFrame {
 
 #[test]
 fn prompt_drawn() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     // Enter the save/load screen from the main menu (NewGame -> Load game).
     game_with_menu.down_pressed();
     game_with_menu.down_pressed();
@@ -1280,7 +1280,7 @@ fn prompt_drawn() {
     game_with_menu.input_char('a');
     game_with_menu.input_char('b');
 
-    let (width, height) = (1220usize, 620usize);
+    let (width, height) = (1220usize, 610usize);
     let mut frame = RecordingFrame {
         width,
         height,
@@ -1299,7 +1299,7 @@ fn prompt_drawn() {
 
 #[test]
 fn tiles_frame() {
-    let (width, height) = (1220usize, 620usize); // not divisible by the board size
+    let (width, height) = (1220usize, 610usize); // not divisible by the board size
     let (board_w, board_h) = (25usize, 25usize);
     let mut frame = RecordingFrame {
         width,
@@ -1330,10 +1330,10 @@ fn tiles_frame() {
 
 #[test]
 fn score_in_frame() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.set_game_or_menu(GameOrMenu::InGame);
     // Bevy's fixed frame size: the old hardcoded (500, 700) was below it.
-    let (width, height) = (1220usize, 620usize);
+    let (width, height) = (1220usize, 610usize);
     let mut frame = RecordingFrame {
         width,
         height,
@@ -1360,12 +1360,12 @@ fn score_in_frame() {
 
 #[test]
 fn over_msg_fits() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     drive_into_wall(&mut game_with_menu);
     assert!(game_with_menu.game().is_over());
 
     // Bevy's fixed frame size.
-    let (width, height) = (1220usize, 620usize);
+    let (width, height) = (1220usize, 610usize);
     let mut frame = RecordingFrame {
         width,
         height,
@@ -1407,7 +1407,7 @@ fn tiny_frame() {
     // panic on usize underflow (iced passes the real window size).
     const W: usize = 1;
     const H: usize = 1;
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
 
     let draw = |gwm: &GameWithMenu, stage: &str| {
         let mut frame = RecordingFrame {
@@ -1452,8 +1452,8 @@ fn tiny_frame() {
 #[test]
 fn menu_centered() {
     // The option list is balanced around the frame's vertical center.
-    let game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
-    let height: usize = 620usize;
+    let game_with_menu = GameWithMenu::default();
+    let height: usize = 610usize;
     let mut frame = RecordingFrame {
         width: 1220,
         height,
@@ -1481,7 +1481,7 @@ fn text_sizes() {
     fn drawn_sizes(gwm: &GameWithMenu) -> Vec<f32> {
         let mut frame = RecordingFrame {
             width: 1220,
-            height: 620,
+            height: 610,
             rects: Vec::new(),
             texts: Vec::new(),
         };
@@ -1498,7 +1498,7 @@ fn text_sizes() {
         f32::from(TEXT_TITLE),
     ];
 
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
 
     // Main menu.
     let sizes = drawn_sizes(&gwm);
@@ -1547,7 +1547,7 @@ fn text_sizes() {
 ////////////////////////////////////////////////////////////// Save-name prompt input
 #[test]
 fn name_prompt_closed_by_default() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     // No prompt open: typing, backspace and Esc are all no-ops.
     game_with_menu.input_char('a');
     game_with_menu.backspace_pressed();
@@ -1557,7 +1557,7 @@ fn name_prompt_closed_by_default() {
 
 #[test]
 fn name_prompt_filters_and_caps() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.open_name_prompt();
     for c in "a7_".chars() {
         game_with_menu.input_char(c);
@@ -1577,7 +1577,7 @@ fn name_prompt_filters_and_caps() {
 
 #[test]
 fn name_prompt_backspace_and_escape() {
-    let mut game_with_menu = GameWithMenu::new(GameDifficulty::Normal);
+    let mut game_with_menu = GameWithMenu::default();
     game_with_menu.open_name_prompt();
     for c in "abc".chars() {
         game_with_menu.input_char(c);
@@ -1598,7 +1598,7 @@ use crate::save::{FileStorage, MemoryStorage, SavedGame, Storage, StorageError};
 /// A game mid-play with a known state: 2-cell snake heading Right on the
 /// Normal board, food away from its path, two growth squares pending.
 fn armed_game() -> GameWithMenu {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.set_game_or_menu(GameOrMenu::InGame);
     gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 2);
     gwm
@@ -1624,7 +1624,7 @@ fn save_roundtrip() {
     );
 
     // And restoring it in a second game reproduces every gameplay field.
-    let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
+    let mut loaded = GameWithMenu::default();
     loaded.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     assert!(loaded.load("slot1").is_ok());
     assert_eq!(loaded.game_or_menu(), GameOrMenu::InGame);
@@ -1644,7 +1644,7 @@ fn save_roundtrip() {
 #[test]
 fn no_save_in_menu() {
     // Main menu: there is no active game to save.
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(MemoryStorage::default()));
     assert!(matches!(gwm.save("slot1"), Err(StorageError::Invalid(_))));
 
@@ -1661,7 +1661,7 @@ fn no_save_in_menu() {
 
 #[test]
 fn save_from_pause() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(MemoryStorage::default()));
     // Start a game, pause it and open the save/load screen from the pause screen.
     gwm.enter_pressed();
@@ -1824,7 +1824,7 @@ fn rename_duplicate_name_rejected() {
 
 #[test]
 fn deselect_slot() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(MemoryStorage::default()));
     gwm.enter_pressed(); // start a game from the main menu
     assert!(gwm.save("slot1").is_ok());
@@ -1858,7 +1858,7 @@ fn deselect_slot() {
 
 #[test]
 fn question_arrow_actions() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(MemoryStorage::default()));
     gwm.enter_pressed(); // start a game from the main menu
     assert!(gwm.save("slot1").is_ok());
@@ -1896,7 +1896,7 @@ fn question_arrow_actions() {
 
 #[test]
 fn preview_hidden_while_question_open() {
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(MemoryStorage::default()));
     gwm.enter_pressed(); // start a game from the main menu
     assert!(gwm.save("slot1").is_ok());
@@ -1933,7 +1933,7 @@ fn load_from_menu() {
     assert!(game.save("slot1").is_ok());
 
     // Loading is allowed from the main menu: it resumes the saved game.
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     assert_eq!(gwm.game_or_menu(), GameOrMenu::InMainMenu);
     assert!(gwm.load("slot1").is_ok());
@@ -2037,7 +2037,7 @@ fn file_roundtrip() {
     game.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     assert!(game.save("slot1").is_ok());
 
-    let mut loaded = GameWithMenu::new(GameDifficulty::Normal);
+    let mut loaded = GameWithMenu::default();
     loaded.attach_storage(Box::new(FileStorage::with_dir(dir.clone())));
     assert!(loaded.load("slot1").is_ok());
     assert_eq!(*loaded.game().snake(), *game.game().snake());
@@ -2066,7 +2066,7 @@ fn bad_name() {
 fn load_unpause() {
     // The user's exact flow: play, pause, load a save from the pause screen,
     // then resume with space.
-    let mut gwm = GameWithMenu::new(GameDifficulty::Normal);
+    let mut gwm = GameWithMenu::default();
     gwm.set_game_or_menu(GameOrMenu::InGame);
     // Head is at the back of the deque: it moves right into an empty cell.
     gwm.restore_for_test(vec![(4, 5), (5, 5)], (10, 10), Direction::Right, 0);

@@ -341,3 +341,53 @@ fn quit_message_hides_on_input() {
     app.update();
     assert_eq!(app.world().resource::<Messages<AppExit>>().len(), 1);
 }
+
+////////////////////////////////////////////////////////////// Multi-char typed input
+#[test]
+fn multi_char_prompt() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_message::<KeyboardInput>();
+    app.insert_resource(GameWithMenuResource({
+        let mut gwm = GameWithMenu::default();
+        gwm.attach_storage(Box::new(MemoryStorage::default()));
+        gwm
+    }));
+    app.add_systems(Update, snake_text_input);
+
+    // Drive the real flow into a save-name prompt: start a game, pause,
+    // open the save screen, select slot 1, Save -> Yes.
+    {
+        let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+        gwm.0.enter_pressed();
+        gwm.0.space_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.right_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.down_pressed();
+        gwm.0.enter_pressed();
+    }
+
+    // A composed multi-character string feeds every character, not just
+    // the first (dead keys / IME produce such events).
+    app.world_mut()
+        .resource_mut::<Messages<KeyboardInput>>()
+        .write(KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: Key::Character("ab".into()),
+            state: ButtonState::Pressed,
+            text: Some("ab".into()),
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    app.update();
+
+    // Confirming the prompt saves slot 1 under the typed name.
+    let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+    gwm.0.enter_pressed();
+    assert_eq!(gwm.0.slot_names()[0].as_deref(), Some("ab"));
+}

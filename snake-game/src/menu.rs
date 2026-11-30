@@ -349,17 +349,6 @@ impl Menu {
         }
     }
 
-    #[cfg(test)]
-    pub fn new() -> Menu {
-        Menu {
-            selected_option: SelectedOption::default(),
-            setting: Settings::default(),
-            menu_type: MenuType::default(),
-            save_load: None,
-            pause_cursor: 0,
-        }
-    }
-
     pub fn menu_type(&self) -> MenuType {
         self.menu_type
     }
@@ -394,8 +383,6 @@ impl Menu {
             MenuType::SaveLoad => Vec::new(),
         }
     }
-
-    pub fn update(&mut self, _now: web_time::Instant) {}
 
     pub fn enter_or_space_pressed(&mut self) -> MenuAction {
         match self.menu_type() {

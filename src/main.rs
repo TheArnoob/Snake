@@ -272,9 +272,11 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                             (Captured, Some(T::default()))
                         }
                         // Typed characters feed the save-name prompt; the game
-                        // ignores them when no prompt is open.
+                        // ignores them when no prompt is open. Feed every
+                        // character: dead keys / IME can compose multi-char
+                        // strings; the prompt filters and caps them.
                         Key::Character(text) => {
-                            if let Some(c) = text.chars().next() {
+                            for c in text.chars() {
                                 game_with_menu.input_char(c);
                             }
                             (Captured, Some(T::default()))

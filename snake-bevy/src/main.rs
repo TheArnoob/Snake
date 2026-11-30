@@ -178,8 +178,10 @@ fn snake_text_input(
         match &event.logical_key {
             // Layout-aware typed character (e.g. "a", "7", "_"). The prompt
             // itself filters out anything outside the save-name alphabet.
+            // Feed every character: dead keys / IME can compose multi-char
+            // strings; the prompt filters and caps them.
             Key::Character(text) => {
-                if let Some(c) = text.chars().next() {
+                for c in text.chars() {
                     game_with_menu.0.input_char(c);
                 }
             }
@@ -276,6 +278,9 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
                     Transform::from_xyz(text_x, text_y, text_z),
                     Text2dShadow::default(),
                     text_color,
+                    // Explicit like the rect spawns (Visibility's default is
+                    // already Visible; this keeps the two spawn paths uniform).
+                    Visibility::Visible,
                 ));
                 self.entities.used_text.push(text_entity.id());
             }

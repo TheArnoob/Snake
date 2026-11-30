@@ -157,6 +157,28 @@ fn key_capture() {
     );
 }
 
+////////////////////////////////////////////////////////////// Multi-char typed input
+#[test]
+fn multi_char_prompt() {
+    let gui = SnakeGUI::default();
+    // Drive the real flow into a save-name prompt: start a game, pause,
+    // open the save screen, select slot 1, Save -> Yes.
+    press_key(&gui, Key::Named(Named::Enter));
+    press_key(&gui, Key::Named(Named::Space));
+    press_key(&gui, Key::Named(Named::Enter));
+    press_key(&gui, Key::Named(Named::Enter));
+    press_key(&gui, Key::Named(Named::ArrowRight));
+    press_key(&gui, Key::Named(Named::Enter));
+    press_key(&gui, Key::Named(Named::ArrowDown));
+    press_key(&gui, Key::Named(Named::Enter));
+
+    // A composed multi-character string feeds every character, not just
+    // the first (dead keys / IME).
+    press_key(&gui, Key::Character("ab".into()));
+    let texts = drawn_texts(&gui);
+    assert!(texts.iter().any(|(text, _)| text == "Name: ab_"));
+}
+
 ////////////////////////////////////////////////////////////// Storage attached at startup
 #[test]
 fn storage_attached() {
