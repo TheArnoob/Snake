@@ -52,7 +52,7 @@ struct SnakeGUI {
 #[derive(Debug, Clone, Copy)]
 enum Message {
     Tick(Instant),
-    Escape,
+    Unfocused,
 }
 
 impl Default for Message {
@@ -102,29 +102,13 @@ impl SnakeGUI {
                 }
                 self.handle_quit(quit)
             }
-            // Escape is handled by the game: it goes back one screen (and
-            // opens the quit question on the main menu); it never quits
-            // directly.
-            Message::Escape => {
-                // Any input after the confirmed quit hides the message: the
-                // user navigates on instead.
-                let was_showing = self.quit_message.load(Ordering::Relaxed);
-                self.quit_message.store(false, Ordering::Relaxed);
-                let (dirty, quit) = {
-                    let mut game = self.game_with_menu.lock().expect("Poisoned");
-                    game.escape_pressed();
-                    let dirty = game.take_dirty();
-                    let quit = game.take_quit_requested();
-                    drop(game);
-                    (dirty, quit)
-                };
-                // Escape always changes the picture (goes back a screen or
-                // opens the quit question), and clearing the quit message
-                // changes it even when the game does not.
-                if dirty || was_showing {
-                    self.system_cache.clear();
-                }
-                self.handle_quit(quit)
+            Message::Unfocused => {
+                // The window lost focus: a held key's release may never
+                // arrive (alt-tabbing mid-press would strand it in
+                // `held_keys` and swallow the key's next press as a
+                // phantom repeat). Focus loss ends every hold.
+                self.held_keys.borrow_mut().clear();
+                Task::none()
             }
         }
     }
@@ -138,15 +122,18 @@ impl SnakeGUI {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let frames = window::frames().map(Message::Tick);
-        let close_on_escape = event::listen_with(|event, _status, _window| match event {
-            iced::event::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                key: Key::Named(iced::keyboard::key::Named::Escape),
-                ..
-            }) => Some(Message::Escape),
-            _ => None,
-        });
-        Subscription::batch([frames, close_on_escape])
+        // Escape needs no app-level listener: the canvas handler sees every
+        // key (iced forwards keyboard events to the canvas unconditionally),
+        // so Escape flows through the same repeat-guarded path as the rest.
+        Subscription::batch([
+            window::frames().map(Message::Tick),
+            // Focus loss can strand a held key (its release never arrives —
+            // see `Message::Unfocused`).
+            event::listen_with(|event, _status, _window| match event {
+                iced::event::Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+                _ => None,
+            }),
+        ])
     }
 }
 
@@ -258,12 +245,18 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
             iced::widget::canvas::Event::Touch(_event) => (Ignored, None),
             iced::widget::canvas::Event::Keyboard(event) => match event {
                 iced::keyboard::Event::KeyPressed { key, .. } => {
-                    // OS auto-repeat: a press of an already-held key is a
-                    // repeat, not a new action — swallow it.
+                    // OS auto-repeat: only text editing benefits from
+                    // repeats (holding Backspace deletes steadily, held
+                    // letters type steadily) — a press of an already-held
+                    // gameplay key is a repeat and is swallowed.
+                    let is_text = matches!(key, Key::Character(_) | Key::Named(Named::Backspace));
                     if self.held_keys.borrow().contains(&key) {
-                        return (Captured, None);
+                        if !is_text {
+                            return (Captured, None);
+                        }
+                    } else {
+                        self.held_keys.borrow_mut().push(key.clone());
                     }
-                    self.held_keys.borrow_mut().push(key.clone());
                     let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
                     let (status, message) = match key {
                         Key::Named(Named::ArrowUp) => {
@@ -294,6 +287,15 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                             game_with_menu.backspace_pressed();
                             (Captured, Some(T::default()))
                         }
+                        // Escape goes back one screen (and opens the quit
+                        // question on the main menu); it never quits directly.
+                        // Same path as every other key: the repeat guard above
+                        // applies, and the published Tick pass does the
+                        // cache-clearing and quit handling.
+                        Key::Named(Named::Escape) => {
+                            game_with_menu.escape_pressed();
+                            (Captured, Some(T::default()))
+                        }
                         // Typed characters feed the save-name prompt; the game
                         // ignores them when no prompt is open. Feed every
                         // character: dead keys / IME can compose multi-char
@@ -304,9 +306,8 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                             }
                             (Captured, Some(T::default()))
                         }
-                        // Escape is handled at the application level: it goes
-                        // back one screen; quitting only happens through the
-                        // confirmed quit question.
+                        // The only unhandled keys are ones the game does not
+                        // use (e.g. T, F5); ignoring them changes nothing.
                         _ => (Ignored, None),
                     };
                     if status == Captured {
@@ -340,6 +341,22 @@ impl Default for SnakeGUI {
         game_with_menu.attach_storage(Box::new(snake_game::save::FileStorage::new()));
         #[cfg(target_family = "wasm")]
         game_with_menu.attach_storage(Box::new(snake_game::save::BrowserStorage::default()));
+        Self {
+            system_cache: Default::default(),
+            game_with_menu: Arc::new(Mutex::new(game_with_menu)),
+            quit_message: AtomicBool::new(false),
+            held_keys: RefCell::default(),
+        }
+    }
+}
+
+/// Test-only seam: like [`Default`], but with an in-memory backend, so
+/// tests neither touch real save files nor race other tests over them.
+#[cfg(test)]
+impl SnakeGUI {
+    pub fn for_tests() -> Self {
+        let mut game_with_menu = GameWithMenu::default();
+        game_with_menu.attach_storage(Box::new(snake_game::save::MemoryStorage::default()));
         Self {
             system_cache: Default::default(),
             game_with_menu: Arc::new(Mutex::new(game_with_menu)),

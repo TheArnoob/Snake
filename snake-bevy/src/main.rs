@@ -92,7 +92,16 @@ fn snake_keys(
     #[cfg(not(target_family = "wasm"))] mut app_exit: MessageWriter<AppExit>,
 ) {
     for event in events.read() {
-        if event.state != ButtonState::Pressed || event.repeat {
+        if event.state != ButtonState::Pressed {
+            continue;
+        }
+        // OS auto-repeat: only text editing benefits from repeats (holding
+        // Backspace deletes steadily, held letters type steadily). Steering
+        // and menu repeats caused the machine-gun bugs — those stay
+        // suppressed.
+        let is_text =
+            event.key_code == KeyCode::Backspace || matches!(event.logical_key, Key::Character(_));
+        if event.repeat && !is_text {
             continue;
         }
         match event.key_code {
@@ -100,10 +109,6 @@ fn snake_keys(
             KeyCode::Enter => game_with_menu.0.enter_pressed(),
             KeyCode::ArrowUp => game_with_menu.0.up_pressed(),
             KeyCode::ArrowDown => game_with_menu.0.down_pressed(),
-            KeyCode::KeyW => game_with_menu.0.up_pressed(),
-            KeyCode::KeyS => game_with_menu.0.down_pressed(),
-            KeyCode::KeyA => game_with_menu.0.left_pressed(),
-            KeyCode::KeyD => game_with_menu.0.right_pressed(),
             KeyCode::ArrowLeft => game_with_menu.0.left_pressed(),
             KeyCode::ArrowRight => game_with_menu.0.right_pressed(),
             KeyCode::Backspace => game_with_menu.0.backspace_pressed(),

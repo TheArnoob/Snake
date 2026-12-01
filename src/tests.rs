@@ -71,6 +71,25 @@ fn press_key(gui: &SnakeGUI, key: Key) -> canvas::event::Status {
     status
 }
 
+/// Sends a key-press through the canvas program **without a release**
+/// (simulates holding a key down, so the next press is an auto-repeat).
+fn raw_press(gui: &SnakeGUI, key: &Key) {
+    let (_, _): (canvas::event::Status, Option<()>) = <SnakeGUI as Program<()>>::update(
+        gui,
+        &mut (),
+        CanvasEvent::Keyboard(KeyboardEvent::KeyPressed {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::default(),
+            text: None,
+        }),
+        Rectangle::new(Point::ORIGIN, Size::new(1220., 620.)),
+        Cursor::default(),
+    );
+}
+
 /// Draws the current state into a recording frame and returns its texts.
 fn drawn_texts(gui: &SnakeGUI) -> Vec<(String, (u8, u8, u8))> {
     let mut frame = RecordingFrame {
@@ -95,17 +114,17 @@ fn default_tick() {
 ////////////////////////////////////////////////////////////// Close message
 #[test]
 fn escape_no_panic() {
-    let mut gui = SnakeGUI::default();
+    let gui = SnakeGUI::default();
     // Escape on the main menu opens the quit question; no panic, no close.
-    let _task = SnakeGUI::update(&mut gui, Message::Escape);
+    press_key(&gui, Key::Named(Named::Escape));
 }
 
 #[test]
 fn escape_quit_question() {
-    let mut gui = SnakeGUI::default();
+    let gui = SnakeGUI::default();
 
-    // Escape opens the quit question on the main menu (app-level handling).
-    let _task = SnakeGUI::update(&mut gui, Message::Escape);
+    // Escape opens the quit question on the main menu (canvas key path).
+    press_key(&gui, Key::Named(Named::Escape));
     let texts = drawn_texts(&gui);
     assert!(
         texts
@@ -119,6 +138,85 @@ fn escape_quit_question() {
     press_key(&gui, Key::Named(Named::Enter));
     let mut game = gui.game_with_menu.lock().expect("Poisoned");
     assert!(game.take_quit_requested());
+}
+
+/// Holding Escape fires OS auto-repeat presses. Only the first one may
+/// reach the game: the quit question stays open instead of toggling.
+#[test]
+fn escape_repeat_swallowed() {
+    let gui = SnakeGUI::default();
+    let escape = Key::Named(Named::Escape);
+
+    // Two presses with no release in between = a held key auto-repeating.
+    // Only the first may reach the game.
+    raw_press(&gui, &escape);
+    raw_press(&gui, &escape);
+
+    let texts = drawn_texts(&gui);
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text == "Are you sure you want to quit?"),
+        "repeat Escape closed the quit question"
+    );
+}
+
+/// Losing focus mid-press strands the held key (its release never
+/// arrives): the unfocus message must clear it, so the key's next press
+/// is a fresh action instead of a swallowed "repeat".
+#[test]
+fn unfocus_clears_held_keys() {
+    let mut gui = SnakeGUI::default();
+    let escape = Key::Named(Named::Escape);
+    let question_shown = |gui: &SnakeGUI| {
+        drawn_texts(gui)
+            .iter()
+            .any(|(text, _)| text == "Are you sure you want to quit?")
+    };
+
+    // Hold Escape: the press opens the quit question, the repeat is
+    // swallowed (see escape_repeat_swallowed).
+    raw_press(&gui, &escape);
+    raw_press(&gui, &escape);
+    assert!(question_shown(&gui));
+
+    // Alt-tab: the key is stranded as "held"; the unfocus clears it…
+    let _task = SnakeGUI::update(&mut gui, Message::Unfocused);
+
+    // …so this press is fresh: it cancels the quit question.
+    raw_press(&gui, &escape);
+    assert!(!question_shown(&gui));
+}
+
+/// Held Backspace auto-repeats in the name prompt (text editing keeps its
+/// repeat), while gameplay keys stay suppressed — see escape_repeat_swallowed.
+#[test]
+fn text_repeat_allowed() {
+    let gui = SnakeGUI::for_tests();
+    // Drive the real flow into a save-name prompt: start a game, pause,
+    // open the save screen, select slot 1, Save -> Yes.
+    for key in [
+        Named::Enter,
+        Named::Space,
+        Named::Enter,
+        Named::Enter,
+        Named::ArrowRight,
+        Named::Enter,
+        Named::ArrowDown,
+        Named::Enter,
+    ] {
+        press_key(&gui, Key::Named(key));
+    }
+    press_key(&gui, Key::Character("a".into()));
+
+    // Held Backspace: two presses, no release — both must delete.
+    raw_press(&gui, &Key::Named(Named::Backspace));
+    raw_press(&gui, &Key::Named(Named::Backspace));
+
+    press_key(&gui, Key::Character("b".into()));
+    press_key(&gui, Key::Named(Named::Enter));
+    let game = gui.game_with_menu.lock().expect("Poisoned");
+    assert_eq!(game.slot_names()[0].as_deref(), Some("b"));
 }
 
 ////////////////////////////////////////////////////////////// Menu navigation
@@ -172,7 +270,7 @@ fn key_capture() {
 ////////////////////////////////////////////////////////////// Multi-char typed input
 #[test]
 fn multi_char_prompt() {
-    let gui = SnakeGUI::default();
+    let gui = SnakeGUI::for_tests();
     // Drive the real flow into a save-name prompt: start a game, pause,
     // open the save screen, select slot 1, Save -> Yes.
     press_key(&gui, Key::Named(Named::Enter));
@@ -194,7 +292,7 @@ fn multi_char_prompt() {
 ////////////////////////////////////////////////////////////// Storage attached at startup
 #[test]
 fn storage_attached() {
-    let gui = SnakeGUI::default();
+    let gui = SnakeGUI::for_tests();
     // Start a game, then save and delete through the attached backend.
     press_key(&gui, Key::Named(Named::Enter));
     let mut gwm = gui.game_with_menu.lock().expect("Poisoned");
@@ -213,9 +311,9 @@ fn quit_message_hides_on_input() {
     // Enter into a menu (canvas key path) clears it…
     press_key(&gui, Key::Named(Named::Enter));
     assert!(!gui.quit_message.load(Ordering::Relaxed));
-    // …as does Escape (application-level path)…
+    // …as does Escape (canvas key path)…
     gui.quit_message.store(true, Ordering::Relaxed);
-    let _task = SnakeGUI::update(&mut gui, Message::Escape);
+    press_key(&gui, Key::Named(Named::Escape));
     assert!(!gui.quit_message.load(Ordering::Relaxed));
     // …while ticks leave the message in place.
     gui.quit_message.store(true, Ordering::Relaxed);

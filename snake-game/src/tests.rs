@@ -1613,6 +1613,46 @@ fn name_prompt_backspace_and_escape() {
     assert_eq!(game_with_menu.name_prompt_buffer(), None);
 }
 
+////////////////////////////////////////////////////////////// WASD aliases
+#[test]
+fn wasd_steers_without_prompt() {
+    // Without a prompt, w/a/s/d steer like the arrows (one turn per step:
+    // the engine locks steering until the next step).
+    let mut gwm = GameWithMenu::default();
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 0);
+
+    gwm.input_char('w'); // up — the same-step 'd' is ignored, like arrows
+    gwm.input_char('d');
+    let ts = gwm.game().timestep();
+    gwm.update(Instant::now() + ts);
+    assert_eq!(gwm.game().snake().back(), Some(&(6, 4)));
+
+    // After the step, steering unlocks: 'd' turns right again.
+    gwm.input_char('d');
+    gwm.update(Instant::now() + 2 * ts);
+    assert_eq!(gwm.game().snake().back(), Some(&(7, 4)));
+}
+
+#[test]
+fn wasd_types_with_prompt_open() {
+    // With a name prompt open, w/a/s/d type into it and steering is
+    // suspended.
+    let mut gwm = GameWithMenu::default();
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    gwm.restore_for_test(vec![(5, 5), (6, 5)], (10, 10), Direction::Right, 0);
+    gwm.open_name_prompt();
+
+    gwm.input_char('w');
+    gwm.input_char('a');
+    assert_eq!(gwm.name_prompt_buffer(), Some("wa"));
+
+    // The snake kept its direction while the prompt was typed into.
+    let ts = gwm.game().timestep();
+    gwm.update(Instant::now() + ts);
+    assert_eq!(gwm.game().snake().back(), Some(&(7, 5)));
+}
+
 ////////////////////////////////////////////////////////////// Save / load / delete
 use crate::save::{FileStorage, MemoryStorage, SavedGame, Storage, StorageError};
 

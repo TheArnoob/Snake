@@ -400,3 +400,56 @@ fn multi_char_prompt() {
     gwm.0.enter_pressed();
     assert_eq!(gwm.0.slot_names()[0].as_deref(), Some("ab"));
 }
+
+/// Held Backspace auto-repeats in the name prompt (text editing), while
+/// gameplay keys stay suppressed — a repeat event deletes a second char.
+#[test]
+fn backspace_repeat_edits() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_message::<KeyboardInput>();
+    app.insert_resource(GameWithMenuResource({
+        let mut gwm = GameWithMenu::default();
+        gwm.attach_storage(Box::new(MemoryStorage::default()));
+        gwm
+    }));
+    app.init_resource::<QuitMessage>();
+    app.add_systems(Update, snake_keys);
+
+    // Drive the real flow into a save-name prompt (as above).
+    {
+        let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+        gwm.0.enter_pressed();
+        gwm.0.space_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.right_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.down_pressed();
+        gwm.0.enter_pressed();
+    }
+
+    let queue = |app: &mut App, key_code: KeyCode, typed: &str, repeat: bool| {
+        app.world_mut()
+            .resource_mut::<Messages<KeyboardInput>>()
+            .write(KeyboardInput {
+                key_code,
+                logical_key: Key::Character(typed.into()),
+                state: ButtonState::Pressed,
+                text: None,
+                repeat,
+                window: Entity::PLACEHOLDER,
+            });
+        app.update();
+    };
+
+    queue(&mut app, KeyCode::KeyA, "a", false); // prompt: "a"
+    queue(&mut app, KeyCode::Backspace, "", true); // held Backspace repeat #1
+    queue(&mut app, KeyCode::Backspace, "", true); // repeat #2: prompt empty
+
+    // Retype and confirm: the save lands under the typed name.
+    queue(&mut app, KeyCode::KeyB, "b", false); // prompt: "b"
+    let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+    gwm.0.enter_pressed();
+    assert_eq!(gwm.0.slot_names()[0].as_deref(), Some("b"));
+}

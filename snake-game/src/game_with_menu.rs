@@ -360,16 +360,26 @@ impl GameWithMenu {
         std::mem::take(&mut self.quit_requested)
     }
 
-    /// Feeds a typed character into the open save-name prompt. Ignored when
-    /// no prompt is open; anything outside the name alphabet (ASCII letters,
-    /// digits, underscore) or beyond [`MAX_NAME_LENGTH`] characters is dropped.
+    /// Routes a typed character. With a name prompt open it types into the
+    /// prompt (off-alphabet characters and the length cap are dropped, and
+    /// steering is suspended while typing). Without a prompt, w/a/s/d are
+    /// arrow-key aliases for steering and menu navigation — both frontends
+    /// route every key through here, so this is where WASD lives. Any other
+    /// character is ignored.
     pub fn input_char(&mut self, c: char) {
         self.dirty = true;
-        if let Some(buffer) = &mut self.name_prompt
-            && buffer.len() < MAX_NAME_LENGTH
-            && (c.is_ascii_alphanumeric() || c == '_')
-        {
-            buffer.push(c);
+        if let Some(buffer) = &mut self.name_prompt {
+            if buffer.len() < MAX_NAME_LENGTH && (c.is_ascii_alphanumeric() || c == '_') {
+                buffer.push(c);
+            }
+            return;
+        }
+        match c.to_ascii_lowercase() {
+            'w' => self.up_pressed(),
+            's' => self.down_pressed(),
+            'a' => self.left_pressed(),
+            'd' => self.right_pressed(),
+            _ => (),
         }
     }
 
