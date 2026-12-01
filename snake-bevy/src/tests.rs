@@ -1,6 +1,26 @@
 use crate::*;
 use bevy::asset::AssetApp;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use snake_game::save::MemoryStorage;
+
+/// Sends one non-repeat key press through the message queue and runs one
+/// update (mirrors a real key press reaching `snake_keys`).
+fn press_key(app: &mut App, key_code: KeyCode) {
+    app.world_mut()
+        .resource_mut::<Messages<KeyboardInput>>()
+        .write(KeyboardInput {
+            key_code,
+            // key_code is matched first for named keys; the character is
+            // only used by the typed-input fallback.
+            logical_key: Key::Character(String::new().into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    app.update();
+}
 
 ////////////////////////////////////////////////////////////// Mesh asset drop (old AssetId-only pattern)
 /// Old pattern: keep only an `AssetId`. Once no entity references the mesh,
@@ -227,44 +247,35 @@ fn escape_quits() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     app.add_message::<AppExit>();
+    app.add_message::<KeyboardInput>();
     app.init_resource::<GameWithMenuResource>();
     app.init_resource::<QuitMessage>();
-    app.init_resource::<ButtonInput<KeyCode>>();
-    app.add_systems(Update, snake_handle_quit);
+    app.add_systems(Update, snake_keys);
 
-    // Escape on the main menu opens the quit question; Yes is highlighted
-    // and confirmed, and the quit system exits the app.
-    {
-        let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
-        gwm.0.escape_pressed();
-        gwm.0.up_pressed();
-        gwm.0.enter_pressed();
-    }
-    app.update();
+    // Escape on the main menu opens the quit question; Up highlights Yes
+    // and Enter confirms — the key system then exits the app.
+    press_key(&mut app, KeyCode::Escape);
+    press_key(&mut app, KeyCode::ArrowUp);
+    press_key(&mut app, KeyCode::Enter);
     assert_eq!(app.world().resource::<Messages<AppExit>>().len(), 1);
 }
 
 #[test]
 fn escape_cancel_no_quit() {
-    // Open a Save question through the real input flow (pause -> save
-    // screen -> select slot -> actions -> Save).
-    let mut gwm = GameWithMenu::default();
-    gwm.attach_storage(Box::new(MemoryStorage::default()));
-    gwm.enter_pressed(); // start a game from the main menu
-    gwm.space_pressed(); // pause
-    gwm.enter_pressed(); // open the save screen
-    gwm.enter_pressed(); // select slot 1
-    gwm.right_pressed(); // actions column
-    gwm.enter_pressed(); // open the Save question
-
+    // The pause screen's exit question, opened and cancelled through the
+    // real input flow: no quit is processed.
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     app.add_message::<AppExit>();
-    app.insert_resource(GameWithMenuResource(gwm));
-    app.add_systems(Update, snake_escape_pressed);
+    app.add_message::<KeyboardInput>();
+    app.init_resource::<GameWithMenuResource>();
+    app.init_resource::<QuitMessage>();
+    app.add_systems(Update, snake_keys);
 
-    // Escape cancels the question instead of quitting.
-    app.update();
+    press_key(&mut app, KeyCode::Enter); // start a game
+    press_key(&mut app, KeyCode::Space); // pause
+    press_key(&mut app, KeyCode::Escape); // "exit this run?" question
+    press_key(&mut app, KeyCode::Escape); // cancel it
     assert_eq!(app.world().resource::<Messages<AppExit>>().len(), 0);
 }
 
@@ -318,36 +329,33 @@ fn quit_message_hides_on_input() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     app.add_message::<AppExit>();
+    app.add_message::<KeyboardInput>();
     app.init_resource::<GameWithMenuResource>();
-    app.init_resource::<ButtonInput<KeyCode>>();
     app.insert_resource(QuitMessage(true));
-    app.add_systems(Update, snake_handle_quit);
+    app.add_systems(Update, snake_keys);
 
-    // A key press with nothing requested clears the message…
-    app.world_mut()
-        .resource_mut::<ButtonInput<KeyCode>>()
-        .press(KeyCode::Enter);
-    app.update();
+    // A key press with nothing requested clears the message… (a neutral
+    // key that does not change any game state, so part 2 starts fresh)
+    press_key(&mut app, KeyCode::Tab);
     assert!(!app.world().resource::<QuitMessage>().0);
 
-    // …while a confirmed quit wins over the input branch: the message flag
-    // is only ever set on wasm; natively the quit branch exits the app.
+    // …while a confirmed quit fires, the quit branch wins over the clear
+    // branch of the same event: re-show the message (as wasm would), open
+    // the question directly, then confirm with a real Enter (native exits
+    // the app and leaves the flag alone; wasm re-sets it).
+    app.world_mut().resource_mut::<QuitMessage>().0 = true;
     {
         let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
-        gwm.0.escape_pressed();
-        gwm.0.up_pressed();
-        gwm.0.enter_pressed();
+        gwm.0.escape_pressed(); // quit question
+        gwm.0.up_pressed(); // Yes
     }
-    app.update();
-    assert_eq!(app.world().resource::<Messages<AppExit>>().len(), 1);
+    press_key(&mut app, KeyCode::Enter);
+    assert!(app.world().resource::<QuitMessage>().0);
 }
 
 ////////////////////////////////////////////////////////////// Multi-char typed input
 #[test]
 fn multi_char_prompt() {
-    use bevy::input::ButtonState;
-    use bevy::input::keyboard::{Key, KeyboardInput};
-
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     app.add_message::<KeyboardInput>();
@@ -356,7 +364,8 @@ fn multi_char_prompt() {
         gwm.attach_storage(Box::new(MemoryStorage::default()));
         gwm
     }));
-    app.add_systems(Update, snake_text_input);
+    app.init_resource::<QuitMessage>();
+    app.add_systems(Update, snake_keys);
 
     // Drive the real flow into a save-name prompt: start a game, pause,
     // open the save screen, select slot 1, Save -> Yes.

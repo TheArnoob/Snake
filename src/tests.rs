@@ -39,7 +39,8 @@ impl DrawableOn for RecordingFrame {
     }
 }
 
-/// Sends a synthetic key-press event through the canvas program.
+/// Sends a synthetic key-press (followed by a release) through the canvas
+/// program. The release matters: held keys swallow repeat presses.
 fn press_key(gui: &SnakeGUI, key: Key) -> canvas::event::Status {
     let mut state = ();
     let (status, _): (canvas::event::Status, Option<()>) = <SnakeGUI as Program<()>>::update(
@@ -47,11 +48,22 @@ fn press_key(gui: &SnakeGUI, key: Key) -> canvas::event::Status {
         &mut state,
         CanvasEvent::Keyboard(KeyboardEvent::KeyPressed {
             key: key.clone(),
-            modified_key: key,
+            modified_key: key.clone(),
             physical_key: Physical::Unidentified(NativeCode::Unidentified),
             location: Location::Standard,
             modifiers: Modifiers::default(),
             text: None,
+        }),
+        Rectangle::new(Point::ORIGIN, Size::new(1220., 620.)),
+        Cursor::default(),
+    );
+    let (_, _): (canvas::event::Status, Option<()>) = <SnakeGUI as Program<()>>::update(
+        gui,
+        &mut state,
+        CanvasEvent::Keyboard(KeyboardEvent::KeyReleased {
+            key,
+            location: Location::Standard,
+            modifiers: Modifiers::default(),
         }),
         Rectangle::new(Point::ORIGIN, Size::new(1220., 620.)),
         Cursor::default(),

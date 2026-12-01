@@ -215,9 +215,12 @@ impl SnakeGame {
         self.last_game_result.is_won()
     }
 
-    pub fn update(&mut self, now: web_time::Instant) {
+    /// Advances the game clock and steps the snake once per elapsed
+    /// timestep. Returns whether any step ran (the caller marks the frame
+    /// dirty for redraw; a paused game only moves the clock).
+    pub fn update(&mut self, now: web_time::Instant) -> bool {
         if self.last_game_result.is_finished() {
-            return;
+            return false;
         }
         self.now = now;
         // Step once per timestep, catching up on slow frames so the snake
@@ -225,10 +228,12 @@ impl SnakeGame {
         // the clock. The clock keeps a fixed grid (+= timestep) instead of
         // jumping to `now`, so the step rate does not drift with frames.
         let mut steps = 0;
+        let mut stepped = false;
         while now - self.last_logic_update > self.timestep && steps < MAX_CATCH_UP_STEPS {
             self.last_logic_update += self.timestep;
             if !self.is_paused() {
                 self.last_game_result = self.snake_logic.next_step();
+                stepped = true;
                 if self.last_game_result.is_finished() {
                     break;
                 }
@@ -241,5 +246,6 @@ impl SnakeGame {
         if now - self.last_logic_update > self.timestep {
             self.last_logic_update = now;
         }
+        stepped
     }
 }

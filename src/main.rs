@@ -8,6 +8,7 @@ use iced::{Color, Point, window};
 use iced::{Element, Fill, Font, Pixels, Rectangle, Renderer, Size, Subscription, Theme};
 use snake_game::game_with_menu::{GameWithMenu, TEXT_MENU};
 use snake_game::traits::DrawableOn;
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use web_time::Instant;
@@ -39,8 +40,13 @@ struct SnakeGUI {
     /// Set after a confirmed quit on wasm (tabs cannot close themselves);
     /// the canvas then shows a message instead of the window closing. An
     /// atomic because the canvas event handler mutates it through `&self`.
-    /// Any further key input clears it again.
+    /// Any handled key input clears it again.
     quit_message: AtomicBool,
+    /// Keys currently held down. OS auto-repeat fires extra `KeyPressed`
+    /// events for a held key and iced exposes no repeat flag, so repeats
+    /// are detected as presses of an already-held key and swallowed
+    /// (holding Space no longer machine-guns the pause toggle).
+    held_keys: RefCell<Vec<Key>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -73,6 +79,8 @@ impl SnakeGUI {
         #[cfg(target_family = "wasm")]
         {
             self.quit_message.store(true, Ordering::Relaxed);
+            // The message itself must show up: redraw once.
+            self.system_cache.clear();
             return Task::none();
         }
         #[cfg(not(target_family = "wasm"))]
@@ -82,14 +90,16 @@ impl SnakeGUI {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick(now) => {
-                self.game_with_menu.lock().expect("Poisoned").update(now);
-                self.system_cache.clear();
-                // A confirmed quit question closes the window.
-                let quit = self
-                    .game_with_menu
-                    .lock()
-                    .expect("Poisoned")
-                    .take_quit_requested();
+                let mut game = self.game_with_menu.lock().expect("Poisoned");
+                game.update(now);
+                let dirty = game.take_dirty();
+                let quit = game.take_quit_requested();
+                drop(game);
+                // Redraw only when the picture changed: a logic step or an
+                // input. Idle frames reuse the cached canvas geometry.
+                if dirty {
+                    self.system_cache.clear();
+                }
                 self.handle_quit(quit)
             }
             // Escape is handled by the game: it goes back one screen (and
@@ -98,13 +108,22 @@ impl SnakeGUI {
             Message::Escape => {
                 // Any input after the confirmed quit hides the message: the
                 // user navigates on instead.
+                let was_showing = self.quit_message.load(Ordering::Relaxed);
                 self.quit_message.store(false, Ordering::Relaxed);
-                let quit = {
+                let (dirty, quit) = {
                     let mut game = self.game_with_menu.lock().expect("Poisoned");
                     game.escape_pressed();
-                    game.take_quit_requested()
+                    let dirty = game.take_dirty();
+                    let quit = game.take_quit_requested();
+                    drop(game);
+                    (dirty, quit)
                 };
-                self.system_cache.clear();
+                // Escape always changes the picture (goes back a screen or
+                // opens the quit question), and clearing the quit message
+                // changes it even when the game does not.
+                if dirty || was_showing {
+                    self.system_cache.clear();
+                }
                 self.handle_quit(quit)
             }
         }
@@ -239,10 +258,14 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
             iced::widget::canvas::Event::Touch(_event) => (Ignored, None),
             iced::widget::canvas::Event::Keyboard(event) => match event {
                 iced::keyboard::Event::KeyPressed { key, .. } => {
-                    // Any handled key leaves the quit-message state.
-                    self.quit_message.store(false, Ordering::Relaxed);
+                    // OS auto-repeat: a press of an already-held key is a
+                    // repeat, not a new action — swallow it.
+                    if self.held_keys.borrow().contains(&key) {
+                        return (Captured, None);
+                    }
+                    self.held_keys.borrow_mut().push(key.clone());
                     let mut game_with_menu = self.game_with_menu.lock().expect("Poisoned");
-                    match key {
+                    let (status, message) = match key {
                         Key::Named(Named::ArrowUp) => {
                             game_with_menu.up_pressed();
                             (Captured, Some(T::default()))
@@ -285,13 +308,23 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                         // back one screen; quitting only happens through the
                         // confirmed quit question.
                         _ => (Ignored, None),
+                    };
+                    if status == Captured {
+                        // A handled key changes the picture (the game marks
+                        // itself dirty, so the next tick redraws) and leaves
+                        // the quit-message state. Ignored keys change nothing:
+                        // clearing the flag without a redraw would strand the
+                        // message on screen.
+                        self.quit_message.store(false, Ordering::Relaxed);
                     }
+                    (status, message)
                 }
-                iced::keyboard::Event::KeyReleased {
-                    key: _,
-                    location: _,
-                    modifiers: _,
-                } => (Ignored, None),
+                iced::keyboard::Event::KeyReleased { key, .. } => {
+                    // The key is up again: a later press of it is a new
+                    // action, not an auto-repeat.
+                    self.held_keys.borrow_mut().retain(|held| held != &key);
+                    (Ignored, None)
+                }
                 iced::keyboard::Event::ModifiersChanged(_modifiers) => (Ignored, None),
             },
         }
@@ -311,6 +344,7 @@ impl Default for SnakeGUI {
             system_cache: Default::default(),
             game_with_menu: Arc::new(Mutex::new(game_with_menu)),
             quit_message: AtomicBool::new(false),
+            held_keys: RefCell::default(),
         }
     }
 }

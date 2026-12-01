@@ -625,6 +625,27 @@ fn game_status() {
     }
 }
 
+////////////////////////////////////////////////////////////// Dirty flag
+#[test]
+fn dirty_flag() {
+    let mut gwm = GameWithMenu::default();
+    assert!(!gwm.take_dirty());
+
+    // Every input marks the state dirty; taking it clears it.
+    gwm.down_pressed();
+    assert!(gwm.take_dirty());
+    assert!(!gwm.take_dirty());
+
+    // A tick without an elapsed timestep does not dirty; stepping does.
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    let start = Instant::now();
+    gwm.update(start);
+    assert!(!gwm.take_dirty());
+    let ts = gwm.game().timestep();
+    gwm.update(start + ts * 2);
+    assert!(gwm.take_dirty());
+}
+
 ////////////////////////////////////////////////////////////// Slow-frame catch-up
 #[test]
 fn catch_up_steps() {

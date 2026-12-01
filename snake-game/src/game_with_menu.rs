@@ -62,6 +62,9 @@ pub struct GameWithMenu {
     /// Set when the user confirms the quit question; the frontend polls it
     /// (via `take_quit_requested`) to close the window / exit.
     quit_requested: bool,
+    /// Set by every input method and every logic step; frontends redraw
+    /// only when this is taken (see `take_dirty`).
+    dirty: bool,
 }
 
 impl GameWithMenu {
@@ -93,8 +96,15 @@ impl GameWithMenu {
     pub fn update(&mut self, now: web_time::Instant) {
         // Only the live game ticks; menus are purely event-driven.
         if self.game_or_menu == GameOrMenu::InGame {
-            self.game.update(now);
+            self.dirty |= self.game.update(now);
         }
+    }
+
+    /// Takes (reads and clears) the dirty flag: set by every input method
+    /// and every logic step, so a canvas-based frontend can redraw only
+    /// when the picture changed. Bevy redraws every frame and ignores it.
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
     }
 
     /// Whether the in-game pause screen (with its save/load options) is shown.
@@ -103,6 +113,7 @@ impl GameWithMenu {
     }
 
     pub fn up_pressed(&mut self) {
+        self.dirty = true;
         match self.game_or_menu {
             GameOrMenu::InGame => {
                 if self.confirm.is_some() {
@@ -126,6 +137,7 @@ impl GameWithMenu {
     }
 
     pub fn left_pressed(&mut self) {
+        self.dirty = true;
         match self.game_or_menu {
             // The pause screen has a single column; an open question still
             // cycles its answer.
@@ -146,6 +158,7 @@ impl GameWithMenu {
         }
     }
     pub fn down_pressed(&mut self) {
+        self.dirty = true;
         match self.game_or_menu {
             GameOrMenu::InGame => {
                 if self.confirm.is_some() {
@@ -169,6 +182,7 @@ impl GameWithMenu {
     }
 
     pub fn right_pressed(&mut self) {
+        self.dirty = true;
         match self.game_or_menu {
             // The pause screen has a single column; an open question still
             // cycles its answer.
@@ -201,6 +215,7 @@ impl GameWithMenu {
     }
 
     pub fn space_pressed(&mut self) {
+        self.dirty = true;
         match self.game_or_menu {
             GameOrMenu::InGame => {
                 if self.confirm.is_some() {
@@ -228,6 +243,7 @@ impl GameWithMenu {
     }
 
     pub fn enter_pressed(&mut self) {
+        self.dirty = true;
         match self.game_or_menu {
             GameOrMenu::InGame => {
                 if self.confirm.is_some() {
@@ -274,6 +290,7 @@ impl GameWithMenu {
     /// quit on Escape directly — quitting happens only through the confirmed
     /// quit question (see `take_quit_requested`).
     pub fn escape_pressed(&mut self) {
+        self.dirty = true;
         if self.name_prompt.take().is_some() {
             // A cancelled prompt must not leave a stale pending action behind.
             self.naming_action = None;
@@ -347,6 +364,7 @@ impl GameWithMenu {
     /// no prompt is open; anything outside the name alphabet (ASCII letters,
     /// digits, underscore) or beyond [`MAX_NAME_LENGTH`] characters is dropped.
     pub fn input_char(&mut self, c: char) {
+        self.dirty = true;
         if let Some(buffer) = &mut self.name_prompt
             && buffer.len() < MAX_NAME_LENGTH
             && (c.is_ascii_alphanumeric() || c == '_')
@@ -357,6 +375,7 @@ impl GameWithMenu {
 
     /// Removes the last character of the open save-name prompt.
     pub fn backspace_pressed(&mut self) {
+        self.dirty = true;
         if let Some(buffer) = &mut self.name_prompt {
             buffer.pop();
         }

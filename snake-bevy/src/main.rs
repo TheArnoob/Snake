@@ -4,10 +4,9 @@ use std::collections::BTreeMap;
 use bevy::{
     asset::load_internal_binary_asset,
     camera::{OrthographicProjection, Projection, ScalingMode},
-    ecs::message::MessageReader,
+    ecs::message::{MessageReader, MessageWriter},
     input::{
         ButtonState,
-        common_conditions::input_just_pressed,
         keyboard::{Key, KeyboardInput},
     },
     prelude::*,
@@ -39,37 +38,8 @@ fn main() {
     app.init_resource::<QuitMessage>();
 
     app.add_systems(Startup, (setup, attach_storage))
-        .add_systems(
-            Update,
-            snake_space_pressed.run_if(input_just_pressed(KeyCode::Space)),
-        )
         .add_systems(Update, (update_time, draw_frame).chain())
-        .add_systems(
-            Update,
-            snake_left_pressed.run_if(input_just_pressed(KeyCode::ArrowLeft)),
-        )
-        .add_systems(
-            Update,
-            snake_right_pressed.run_if(input_just_pressed(KeyCode::ArrowRight)),
-        )
-        .add_systems(
-            Update,
-            snake_up_pressed.run_if(input_just_pressed(KeyCode::ArrowUp)),
-        )
-        .add_systems(
-            Update,
-            snake_down_pressed.run_if(input_just_pressed(KeyCode::ArrowDown)),
-        )
-        .add_systems(
-            Update,
-            snake_enter_pressed.run_if(input_just_pressed(KeyCode::Enter)),
-        )
-        .add_systems(
-            Update,
-            snake_escape_pressed.run_if(input_just_pressed(KeyCode::Escape)),
-        )
-        .add_systems(Update, snake_handle_quit)
-        .add_systems(Update, snake_text_input);
+        .add_systems(Update, snake_keys);
     load_internal_binary_asset!(
         app,
         Handle::default(),
@@ -110,85 +80,58 @@ fn setup(mut commands: Commands) {
     commands.spawn((Camera2d, projection));
 }
 
-fn snake_space_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.space_pressed();
-}
-
-fn snake_enter_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.enter_pressed();
-}
-
-fn snake_left_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.left_pressed();
-}
-
-fn snake_right_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.right_pressed();
-}
-
-fn snake_up_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.up_pressed();
-}
-
-fn snake_down_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.down_pressed();
-}
-
-/// Escape goes back one screen (handled in the game); it never quits
-/// directly.
-fn snake_escape_pressed(mut game_with_menu: ResMut<GameWithMenuResource>) {
-    game_with_menu.0.escape_pressed();
-}
-
-/// Quits the app when the user confirmed the quit question on the main
-/// menu. A wasm tab cannot be closed programmatically, so there the message
-/// is shown instead.
-fn snake_handle_quit(
-    mut game_with_menu: ResMut<GameWithMenuResource>,
-    input: Res<ButtonInput<KeyCode>>,
-    mut quit_message: ResMut<QuitMessage>,
-    #[cfg(not(target_family = "wasm"))] mut app_exit: MessageWriter<AppExit>,
-) {
-    if game_with_menu.0.take_quit_requested() {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            app_exit.write(AppExit::Success);
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            quit_message.0 = true;
-        }
-    } else if input.get_just_pressed().next().is_some() {
-        // Any key input after a confirmed quit hides the message again
-        // (only ever true on wasm; native never sets it).
-        quit_message.0 = false;
-    }
-}
-
-/// Feeds typed characters into the save-name prompt. GameWithMenu ignores
-/// characters when no prompt is open, so this can run every frame.
-fn snake_text_input(
+/// Routes every non-repeat key press into the game and handles the quit
+/// flow. OS auto-repeat fires extra `Pressed` events for a held key (bevy's
+/// `just_pressed` re-fires on them) — they are skipped, so holding a key
+/// performs one action per press: holding Space no longer machine-guns the
+/// pause toggle, holding Enter cannot double-confirm questions.
+fn snake_keys(
     mut events: MessageReader<KeyboardInput>,
     mut game_with_menu: ResMut<GameWithMenuResource>,
+    mut quit_message: ResMut<QuitMessage>,
+    #[cfg(not(target_family = "wasm"))] mut app_exit: MessageWriter<AppExit>,
 ) {
     for event in events.read() {
         if event.state != ButtonState::Pressed || event.repeat {
             continue;
         }
-        match &event.logical_key {
-            // Layout-aware typed character (e.g. "a", "7", "_"). The prompt
+        match event.key_code {
+            KeyCode::Space => game_with_menu.0.space_pressed(),
+            KeyCode::Enter => game_with_menu.0.enter_pressed(),
+            KeyCode::ArrowUp => game_with_menu.0.up_pressed(),
+            KeyCode::ArrowDown => game_with_menu.0.down_pressed(),
+            KeyCode::KeyW => game_with_menu.0.up_pressed(),
+            KeyCode::KeyS => game_with_menu.0.down_pressed(),
+            KeyCode::KeyA => game_with_menu.0.left_pressed(),
+            KeyCode::KeyD => game_with_menu.0.right_pressed(),
+            KeyCode::ArrowLeft => game_with_menu.0.left_pressed(),
+            KeyCode::ArrowRight => game_with_menu.0.right_pressed(),
+            KeyCode::Backspace => game_with_menu.0.backspace_pressed(),
+            KeyCode::Escape => game_with_menu.0.escape_pressed(),
+            // Layout-aware typed character (e.g. "a", "7", "_"); the prompt
             // itself filters out anything outside the save-name alphabet.
-            // Feed every character: dead keys / IME can compose multi-char
-            // strings; the prompt filters and caps them.
-            Key::Character(text) => {
-                for c in text.chars() {
-                    game_with_menu.0.input_char(c);
+            _ => {
+                if let Key::Character(text) = &event.logical_key {
+                    for c in text.chars() {
+                        game_with_menu.0.input_char(c);
+                    }
                 }
             }
-            _ if event.key_code == KeyCode::Backspace => {
-                game_with_menu.0.backspace_pressed();
+        }
+        if game_with_menu.0.take_quit_requested() {
+            #[cfg(not(target_family = "wasm"))]
+            {
+                app_exit.write(AppExit::Success);
             }
-            _ => (),
+            #[cfg(target_family = "wasm")]
+            {
+                // A wasm tab cannot close itself; show the message instead.
+                quit_message.0 = true;
+            }
+        } else {
+            // Any key input after a confirmed quit hides the message again
+            // (only ever true on wasm; native never sets it).
+            quit_message.0 = false;
         }
     }
 }
