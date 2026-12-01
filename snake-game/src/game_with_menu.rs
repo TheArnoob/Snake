@@ -818,8 +818,11 @@ impl GameWithMenu {
             }
             Err(e) => {
                 self.menu.set_message(Some(e.to_string()));
-                // Keep the buffer open so the name can be corrected.
+                // Keep the buffer open so the name can be corrected — and
+                // restore the pending action with it, so the corrected name
+                // is performed (not silently dropped) on the next Enter.
                 self.name_prompt = Some(name);
+                self.naming_action = Some(action);
             }
         }
         self.update_preview();

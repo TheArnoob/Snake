@@ -1914,6 +1914,56 @@ fn rename_duplicate_name_rejected() {
     assert_eq!(gwm.slot_names()[1].as_deref(), Some("three"));
 }
 
+/// A rejected save/rename keeps the prompt open so the name can be
+/// corrected — and the corrected name must actually go through when Enter
+/// is pressed again (the pending action has to survive the failed attempt).
+#[test]
+fn stuck_prompt_retry_confirms() {
+    let mut gwm = armed_game();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    assert!(gwm.save("slot1").is_ok()); // slot 1 named "slot1"
+
+    // Save a different state into slot 2 (named "two").
+    let ts = gwm.game().timestep();
+    gwm.update(web_time::Instant::now() + ts * 2);
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+    confirm_save_name(&mut gwm, "two");
+
+    // Rename slot 2 to slot 1's name: rejected, the prompt stays open.
+    gwm.right_pressed();
+    gwm.enter_pressed(); // Rename question
+    gwm.down_pressed(); // Yes
+    gwm.enter_pressed(); // prompt opens pre-filled "two"
+    for _ in 0..3 {
+        gwm.backspace_pressed();
+    }
+    for c in "slot1".chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed(); // rejected: duplicate name
+    assert_eq!(gwm.name_prompt_buffer(), Some("slot1"));
+
+    // Correct the name and confirm again — this must go through.
+    for _ in 0..5 {
+        gwm.backspace_pressed();
+    }
+    for c in "three".chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed();
+    assert_eq!(gwm.name_prompt_buffer(), None);
+    assert_eq!(gwm.slot_names()[1].as_deref(), Some("three"));
+    let raw = gwm.stored_bytes("slot2").unwrap();
+    assert_eq!(
+        SavedGame::from_json(&String::from_utf8_lossy(&raw))
+            .unwrap()
+            .name,
+        "three"
+    );
+}
+
 #[test]
 fn deselect_slot() {
     let mut gwm = GameWithMenu::default();
