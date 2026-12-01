@@ -2095,6 +2095,20 @@ fn none_direction() {
 }
 
 #[test]
+fn none_direction_growth_pending() {
+    // Same family, one case over: a single-cell snake with direction None
+    // is the legitimate starting state, but only with zero pending growth.
+    // The None step re-pushes the head, and pending growth keeps the tail,
+    // so the head cell would be duplicated; validation must reject it.
+    let gwm = armed_game();
+    let mut saved = SavedGame::from_game(gwm.game(), "none_growth".to_string());
+    saved.snake = vec![(5, 5)];
+    saved.direction = Direction::None;
+    saved.growth_pending = 3;
+    assert!(matches!(saved.validate(), Err(StorageError::Invalid(_))));
+}
+
+#[test]
 fn delete_save() {
     let mut game: GameWithMenu = armed_game();
     game.attach_storage(Box::new(MemoryStorage::default()));

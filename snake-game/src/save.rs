@@ -183,11 +183,13 @@ impl SavedGame {
             return Err(StorageError::Invalid("empty snake".into()));
         }
         // A live game only has direction None while the snake is a single
-        // cell (its starting state); a longer snake with direction None
-        // would duplicate its head cell on the very next step.
-        if self.direction == Direction::None && self.snake.len() > 1 {
+        // cell with no growth pending (its starting state). Otherwise the
+        // None step re-pushes the head without popping the tail (pending
+        // growth) or duplicates the head outright (multi-cell snake).
+        if self.direction == Direction::None && (self.snake.len() > 1 || self.growth_pending > 0) {
             return Err(StorageError::Invalid(
-                "multi-cell snake cannot have direction None".into(),
+                "direction None is only valid for a single-cell snake with no pending growth"
+                    .into(),
             ));
         }
         let mut cells = HashSet::new();
