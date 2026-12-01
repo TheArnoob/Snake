@@ -1,10 +1,13 @@
 use bevy::platform::time::Instant;
 use std::collections::BTreeMap;
 
+#[cfg(not(target_family = "wasm"))]
+use bevy::ecs::message::MessageWriter;
+
 use bevy::{
     asset::load_internal_binary_asset,
     camera::{OrthographicProjection, Projection, ScalingMode},
-    ecs::message::{MessageReader, MessageWriter},
+    ecs::message::MessageReader,
     input::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
