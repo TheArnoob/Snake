@@ -674,6 +674,37 @@ fn catch_up_capped() {
     assert!(gwm.game().snake().len() <= 2 + MAX_CATCH_UP_STEPS);
 }
 
+#[test]
+fn catch_up_finish() {
+    // Catch-up stepping stops as soon as the game finishes mid-catch-up:
+    // the wall kills the snake on the third step, and later frames move
+    // nothing further.
+    let mut gwm = GameWithMenu::default();
+    gwm.set_game_or_menu(GameOrMenu::InGame);
+    // Two cells from the right wall on the default 25x25 board.
+    gwm.restore_for_test(vec![(21, 0), (22, 0)], (10, 10), Direction::Right, 0);
+    let ts = gwm.game().timestep();
+    let start = Instant::now();
+    gwm.update(start + ts * 3 + ts / 2); // steps 1-3, finishes on step 3
+    assert!(gwm.game().is_over());
+    assert_eq!(gwm.game().snake().back(), Some(&(24, 0)));
+    // A finished game never steps again.
+    gwm.update(start + ts * 10);
+    assert_eq!(gwm.game().snake().back(), Some(&(24, 0)));
+}
+
+#[test]
+fn double_pause() {
+    // Pausing twice returns to a running game.
+    let mut gwm = GameWithMenu::default();
+    gwm.enter_pressed(); // start a game from the main menu
+    assert!(!gwm.game().is_paused());
+    gwm.space_pressed();
+    assert!(gwm.game().is_paused());
+    gwm.space_pressed();
+    assert!(!gwm.game().is_paused());
+}
+
 ////////////////////////////////////////////////////////////// Custom difficulty
 #[test]
 fn custom_game() {
@@ -2156,4 +2187,229 @@ fn load_unpause() {
     gwm.update(web_time::Instant::now() + ts * 2);
     // Two timesteps elapsed: two steps of catch-up.
     assert_eq!(gwm.game().snake().back(), Some(&(7, 5)));
+}
+
+////////////////////////////////////////////////////////////// Bug-hunt round 5: crafted saves
+#[test]
+fn crafted_saves_rejected() {
+    // Hand-edited saves describing impossible states: an overlapping snake,
+    // an off-board snake cell and off-board food are all rejected.
+    let gwm = armed_game();
+
+    let mut overlap = SavedGame::from_game(gwm.game(), "overlap".to_string());
+    overlap.snake[0] = *overlap.snake.last().unwrap();
+    assert!(matches!(overlap.validate(), Err(StorageError::Invalid(_))));
+
+    let mut off_board = SavedGame::from_game(gwm.game(), "off_board".to_string());
+    off_board.snake[0] = (25, 25); // just past the 25x25 board's corner
+    assert!(matches!(
+        off_board.validate(),
+        Err(StorageError::Invalid(_))
+    ));
+
+    let mut off_food = SavedGame::from_game(gwm.game(), "off_food".to_string());
+    off_food.food = (5, 25);
+    assert!(matches!(off_food.validate(), Err(StorageError::Invalid(_))));
+}
+
+////////////////////////////////////////////////////////////// Bug-hunt round 5: v1 -> v2 migration
+#[test]
+fn v1_migrates_and_rejects() {
+    // v1 saves predate the name field: from_json migrates them forward
+    // (empty name, current version), and the empty name then fails
+    // validation, so the load reports invalid instead of loading anonymously.
+    let gwm = armed_game();
+    let json = SavedGame::from_game(gwm.game(), "old".to_string())
+        .to_json()
+        .unwrap();
+    let mut value = serde_json::from_str::<serde_json::Value>(&json).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.insert("version".into(), 1.into());
+    object.remove("name");
+    let v1 = serde_json::to_string(&value).unwrap();
+
+    let migrated = SavedGame::from_json(&v1).unwrap();
+    assert_eq!(migrated.version, save::SAVE_VERSION);
+    assert_eq!(migrated.name, "");
+    assert!(matches!(migrated.validate(), Err(StorageError::Invalid(_))));
+
+    // And through the full load path the v1 save is rejected.
+    let mut gwm = GameWithMenu::default();
+    let mut storage = MemoryStorage::default();
+    storage.save("slot1", v1.as_bytes()).unwrap();
+    gwm.attach_storage(Box::new(storage));
+    assert!(matches!(gwm.load("slot1"), Err(StorageError::Invalid(_))));
+    // The invalid save also reads as an empty slot.
+    assert_eq!(gwm.slot_names()[0], None);
+}
+
+////////////////////////////////////////////////////////////// Bug-hunt round 5: settings wrap ends
+#[test]
+fn custom_value_wrap_ends() {
+    // Stepping below the minimum wraps to the maximum and vice versa,
+    // for every custom row's range and step.
+    let mut gwm = GameWithMenu::default();
+    gwm.down_pressed();
+    gwm.enter_pressed(); // settings menu
+    for _ in 0..6 {
+        gwm.right_pressed(); // difficulty to Custom
+    }
+
+    // Width 25 -> four left steps of 5 land on the minimum 5, one more
+    // wraps to the maximum 150, one right wraps back to 5.
+    gwm.down_pressed(); // Width row
+    for _ in 0..4 {
+        gwm.left_pressed();
+    }
+    assert_eq!(gwm.menu().settings().custom().width(), 5);
+    gwm.left_pressed();
+    assert_eq!(gwm.menu().settings().custom().width(), 150);
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().width(), 5);
+
+    // Height behaves the same on its own row.
+    gwm.down_pressed(); // Height row
+    for _ in 0..4 {
+        gwm.left_pressed();
+    }
+    assert_eq!(gwm.menu().settings().custom().height(), 5);
+    gwm.left_pressed();
+    assert_eq!(gwm.menu().settings().custom().height(), 150);
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().height(), 5);
+
+    // Speed 100 -> nine left steps of 10 land on the minimum 10, one more
+    // wraps to the maximum 1000, one right wraps back to 10.
+    gwm.down_pressed(); // Speed row
+    for _ in 0..9 {
+        gwm.left_pressed();
+    }
+    assert_eq!(gwm.menu().settings().custom().timestep_ms(), 10);
+    gwm.left_pressed();
+    assert_eq!(gwm.menu().settings().custom().timestep_ms(), 1000);
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().timestep_ms(), 10);
+
+    // Growth 4 -> three left steps of 1 land on the minimum 1, one more
+    // wraps to the maximum 10, one right wraps back to 1.
+    gwm.down_pressed(); // Growth row
+    for _ in 0..3 {
+        gwm.left_pressed();
+    }
+    assert_eq!(gwm.menu().settings().custom().growth_per_food(), 1);
+    gwm.left_pressed();
+    assert_eq!(gwm.menu().settings().custom().growth_per_food(), 10);
+    gwm.right_pressed();
+    assert_eq!(gwm.menu().settings().custom().growth_per_food(), 1);
+}
+
+////////////////////////////////////////////////////////////// Bug-hunt round 5: rename guard + cursor clamp
+#[test]
+fn rename_empty_slot_guarded() {
+    // Rename on an empty slot shows the guard message and opens nothing.
+    let mut gwm = GameWithMenu::default();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.enter_pressed(); // start a game
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen (cursor on slot 1)
+
+    gwm.enter_pressed(); // select slot 1 (empty)
+    gwm.right_pressed(); // actions column
+    gwm.down_pressed(); // cursor on Rename
+    gwm.enter_pressed();
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.message(), Some("nothing to rename"));
+    assert_eq!(sl.question(), None);
+    assert_eq!(gwm.name_prompt_buffer(), None);
+}
+
+#[test]
+fn column_switch_clamps_cursor() {
+    // Moving from Back (actions cursor 3) to the slots column clamps the
+    // cursor onto the last slot (2), never past it.
+    let mut gwm = GameWithMenu::default();
+    gwm.enter_pressed(); // start a game
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen
+
+    gwm.right_pressed(); // actions column
+    for _ in 0..3 {
+        gwm.down_pressed(); // cursor onto Back
+    }
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.section(), SaveLoadSection::Actions);
+    assert_eq!(sl.cursor(), 3);
+
+    gwm.left_pressed(); // back to the slots column
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.section(), SaveLoadSection::Slots);
+    assert_eq!(sl.cursor(), 2);
+}
+
+////////////////////////////////////////////////////////////// Bug-hunt round 5: difficulty cycle wrap
+#[test]
+fn difficulty_cycle_wraps() {
+    // Right past the last difficulty wraps to the first, left past the
+    // first wraps to the last.
+    let mut difficulty = Difficulty::Custom;
+    difficulty.next_difficulty();
+    assert_eq!(difficulty, Difficulty::VeryEasy);
+    difficulty.previous_difficulty();
+    assert_eq!(difficulty, Difficulty::Custom);
+
+    difficulty.previous_difficulty();
+    assert_eq!(difficulty, Difficulty::Simple);
+    difficulty.next_difficulty();
+    assert_eq!(difficulty, Difficulty::Custom);
+
+    // And the settings menu's Difficulty row wraps the same way.
+    let mut gwm = GameWithMenu::default();
+    gwm.down_pressed();
+    gwm.enter_pressed(); // settings menu, cursor on the Difficulty row
+    for _ in 0..9 {
+        gwm.right_pressed(); // a full cycle ends where it started (Normal)
+    }
+    assert_eq!(gwm.menu().settings().difficulty(), Difficulty::Normal);
+}
+
+////////////////////////////////////////////////////////////// Bug-hunt round 5: near-full-board food generation
+#[test]
+fn food_generation_near_full_board() {
+    // With one cell free, stepping onto the food must regenerate it on the
+    // only reachable free cell (and not loop forever); the snake does not
+    // win until it actually covers the last cell.
+    let mut game = SnakeGame::custom(5, 5, 1, Duration::from_millis(100)).unwrap();
+    // Every cell except (4, 2), (0, 0) and the head (3, 2): 22 cells, then
+    // the head pushed last.
+    let mut snake: Vec<(usize, usize)> = Vec::new();
+    for y in 0..5 {
+        for x in 0..5 {
+            if (x, y) != (4, 2) && (x, y) != (0, 0) && (x, y) != (3, 2) {
+                snake.push((x, y));
+            }
+        }
+    }
+    snake.push((3, 2));
+    game.restore_state(
+        snake.clone(),
+        (4, 2),
+        Direction::Right,
+        0,
+        1,
+        Duration::from_millis(100),
+    );
+    game.change_paused(); // restored games start paused
+
+    // Step onto the food: the tail vacates its cell, so two cells are free
+    // before the regen and the food must land on one of them, never on the
+    // snake (this also proves the generator terminated).
+    game.update(Instant::now() + Duration::from_millis(150));
+    assert!(!game.is_over());
+    assert!(!game.is_won());
+    assert_eq!(game.snake().len(), 23);
+    let food = game.food();
+    assert!(food.0 < 5 && food.1 < 5);
+    assert!(!game.snake().contains(&food));
+    // The head moved onto the old food cell.
+    assert_eq!(game.snake().back(), Some(&(4, 2)));
 }
