@@ -14,6 +14,7 @@ use bevy::{
     },
     prelude::*,
     sprite::Text2dShadow,
+    text::FontSize,
 };
 
 use snake_game::{game_with_menu::GameWithMenu, traits::DrawableOn};
@@ -47,7 +48,7 @@ fn main() {
         app,
         Handle::default(),
         "../fonts/FiraSans-Bold.ttf",
-        |bytes: &[u8], _path: String| { Font::try_from_bytes(bytes.to_vec()).unwrap() }
+        |bytes: &[u8], _path: String| { Font::from_bytes(bytes.to_vec()) }
     );
 
     app.run();
@@ -214,12 +215,12 @@ impl DrawableOn for Frame<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
                 text_comp.0 = text.to_string();
                 // Font size is only set when spawning, so it must be updated
                 // here too: pooled entities get reused for texts of different sizes.
-                font.font_size = size / 1.2;
+                font.font_size = FontSize::Px(size / 1.2);
                 self.entities.used_text.push(t);
             }
             None => {
                 let text_font: TextFont = TextFont {
-                    font_size: size / 1.2,
+                    font_size: FontSize::Px(size / 1.2),
                     ..Default::default()
                 };
 

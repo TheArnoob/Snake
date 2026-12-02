@@ -19,15 +19,6 @@ iced = { version = "0.14", default-features = false, features = [
 tracing-subscriber = { version = "0.3", features = ["time"] }
 web-time = "1.1"
 
-# Feature-unification fix: iced 0.14 pulls naga 27 while bevy pulls naga 26.
-# With both in the workspace, `codespan-reporting` compiles once with its
-# `termcolor` feature on (so its `emit()` takes `&mut dyn WriteColor`), but
-# naga 27 without its own `termcolor` feature passes a plain `String` —
-# which no longer implements `WriteColor` (termcolor 1.4 removed it) — and
-# the workspace fails to build. Forcing the feature on makes naga 27 wrap
-# its error buffer in `NoColor<Vec<u8>>`, which does implement it.
-naga = { version = "27.0.3", features = ["termcolor"] }
-
 snake-game = { path = "snake-game" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]

@@ -2,6 +2,7 @@ use crate::*;
 use bevy::asset::AssetApp;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::text::FontSize;
 use snake_game::save::MemoryStorage;
 
 /// Sends one non-repeat key press through the message queue and runs one
@@ -238,7 +239,7 @@ fn text_reuse_size() {
     assert_eq!(count, 1);
     let (text, font) = query.iter(app.world()).next().expect("no text entity");
     assert_eq!(text.0, "bb");
-    assert_eq!(font.font_size, 10. / 1.2);
+    assert_eq!(font.font_size, FontSize::Px(10. / 1.2));
 }
 
 ////////////////////////////////////////////////////////////// Escape quits through the quit question
