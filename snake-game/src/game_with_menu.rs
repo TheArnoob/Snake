@@ -911,7 +911,7 @@ impl GameWithMenu {
                 self.naming_action = Some(kind);
             }
             MenuAction::DoLoad => match self.selected_slot() {
-                None => self.menu.set_message(Some("select a slot first".into())),
+                None => self.menu.set_message(Some("Select a slot first".into())),
                 Some(slot) => {
                     let key = Self::slot_key_for(self.screen_kind(), slot as usize);
                     let result = match self.screen_kind() {
@@ -927,7 +927,7 @@ impl GameWithMenu {
                 }
             },
             MenuAction::DoDelete => match self.selected_slot() {
-                None => self.menu.set_message(Some("select a slot first".into())),
+                None => self.menu.set_message(Some("Select a slot first".into())),
                 Some(slot) => {
                     let key = Self::slot_key_for(self.screen_kind(), slot as usize);
                     match self.delete_save(&key) {

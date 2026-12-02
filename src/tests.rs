@@ -1,8 +1,8 @@
 use iced::keyboard::key::{Named, NativeCode, Physical};
 use iced::keyboard::{Event as KeyboardEvent, Key, Location, Modifiers};
 use iced::mouse::Cursor;
-use iced::widget::canvas::{self, Event as CanvasEvent, Program};
-use iced::{Point, Rectangle, Size};
+use iced::widget::canvas::{Action, Program};
+use iced::{Event as IcedEvent, Point, Rectangle, Size};
 use snake_game::traits::DrawableOn;
 
 use crate::{Message, SnakeGUI};
@@ -41,50 +41,62 @@ impl DrawableOn for RecordingFrame {
 
 /// Sends a synthetic key-press (followed by a release) through the canvas
 /// program. The release matters: held keys swallow repeat presses.
-fn press_key(gui: &SnakeGUI, key: Key) -> canvas::event::Status {
+fn press_key(gui: &SnakeGUI, key: Key) -> bool {
     let mut state = ();
-    let (status, _): (canvas::event::Status, Option<()>) = <SnakeGUI as Program<()>>::update(
-        gui,
-        &mut state,
-        CanvasEvent::Keyboard(KeyboardEvent::KeyPressed {
-            key: key.clone(),
-            modified_key: key.clone(),
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: Location::Standard,
-            modifiers: Modifiers::default(),
-            text: None,
-        }),
-        Rectangle::new(Point::ORIGIN, Size::new(1220., 620.)),
-        Cursor::default(),
-    );
-    let (_, _): (canvas::event::Status, Option<()>) = <SnakeGUI as Program<()>>::update(
-        gui,
-        &mut state,
-        CanvasEvent::Keyboard(KeyboardEvent::KeyReleased {
-            key,
-            location: Location::Standard,
-            modifiers: Modifiers::default(),
-        }),
-        Rectangle::new(Point::ORIGIN, Size::new(1220., 620.)),
-        Cursor::default(),
-    );
-    status
+    let pressed = IcedEvent::Keyboard(KeyboardEvent::KeyPressed {
+        key: key.clone(),
+        modified_key: key.clone(),
+        physical_key: Physical::Unidentified(NativeCode::Unidentified),
+        location: Location::Standard,
+        modifiers: Modifiers::default(),
+        text: None,
+        repeat: false,
+    });
+    let released = IcedEvent::Keyboard(KeyboardEvent::KeyReleased {
+        key: key.clone(),
+        modified_key: key.clone(),
+        physical_key: Physical::Unidentified(NativeCode::Unidentified),
+        location: Location::Standard,
+        modifiers: Modifiers::default(),
+    });
+    // The release is ALWAYS sent (a real key press ends): returning on the
+    // press alone would strand the key in `held_keys` and turn later presses
+    // of the same key into phantom repeats.
+    let mut captured = false;
+    for event in [pressed, released] {
+        let action: Option<Action<()>> = <SnakeGUI as Program<()>>::update(
+            gui,
+            &mut state,
+            &event,
+            Rectangle::new(Point::ORIGIN, Size::new(1220., 620.)),
+            Cursor::default(),
+        );
+        if let Some(status) = action.map(Action::into_inner) {
+            captured = status.2 == iced::event::Status::Captured;
+        }
+    }
+    captured
 }
 
 /// Sends a key-press through the canvas program **without a release**
 /// (simulates holding a key down, so the next press is an auto-repeat).
 fn raw_press(gui: &SnakeGUI, key: &Key) {
-    let (_, _): (canvas::event::Status, Option<()>) = <SnakeGUI as Program<()>>::update(
+    let event = IcedEvent::Keyboard(KeyboardEvent::KeyPressed {
+        key: key.clone(),
+        modified_key: key.clone(),
+        physical_key: Physical::Unidentified(NativeCode::Unidentified),
+        location: Location::Standard,
+        modifiers: Modifiers::default(),
+        text: None,
+        // The repeat guard is held-key based (matches the old 0.13 test
+        // semantics): a second `raw_press` of a non-text key is swallowed
+        // because the key is still in `held_keys`, no `repeat` flag needed.
+        repeat: false,
+    });
+    let _: Option<Action<()>> = <SnakeGUI as Program<()>>::update(
         gui,
         &mut (),
-        CanvasEvent::Keyboard(KeyboardEvent::KeyPressed {
-            key: key.clone(),
-            modified_key: key.clone(),
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: Location::Standard,
-            modifiers: Modifiers::default(),
-            text: None,
-        }),
+        &event,
         Rectangle::new(Point::ORIGIN, Size::new(1220., 620.)),
         Cursor::default(),
     );
@@ -255,16 +267,10 @@ fn enter_starts_game() {
 fn key_capture() {
     let gui = SnakeGUI::default();
 
-    assert_eq!(
-        press_key(&gui, Key::Named(Named::ArrowUp)),
-        canvas::event::Status::Captured
-    );
+    assert!(press_key(&gui, Key::Named(Named::ArrowUp)));
     // Typed characters are captured: they feed the save-name prompt (the
     // game ignores them while no prompt is open).
-    assert_eq!(
-        press_key(&gui, Key::Character("a".into())),
-        canvas::event::Status::Captured
-    );
+    assert!(press_key(&gui, Key::Character("a".into())));
 }
 
 ////////////////////////////////////////////////////////////// Multi-char typed input
@@ -319,4 +325,28 @@ fn quit_message_hides_on_input() {
     gui.quit_message.store(true, Ordering::Relaxed);
     let _task = SnakeGUI::update(&mut gui, Message::default());
     assert!(gui.quit_message.load(Ordering::Relaxed));
+}
+
+////////////////////////////////////////////////////////////// FPS watermark
+/// The watermark counts rendered frames (one Tick each) in one-second
+/// windows: after ~1.2 s of evenly spaced ticks the committed rate must
+/// equal the per-second tick count, and the next window restarts from 1.
+#[test]
+fn watermark_fps_counts_one_second_windows() {
+    use std::thread::sleep;
+    use std::time::Duration;
+    use web_time::Instant;
+
+    let mut gui = SnakeGUI::for_tests();
+    // Two full windows: 10 ticks/s, so each window commits fps = 10.
+    for _ in 0..2 {
+        for _ in 0..10 {
+            let _task = SnakeGUI::update(&mut gui, Message::Tick(Instant::now()));
+            sleep(Duration::from_millis(100));
+        }
+    }
+    assert_eq!(gui.fps.get(), 10);
+    // The next window is already counting (sleep drift means it may or may
+    // not have closed again, so only the count-in-progress is asserted).
+    assert!(gui.frames.get() >= 1);
 }

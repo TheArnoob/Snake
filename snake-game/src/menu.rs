@@ -228,6 +228,14 @@ impl SaveLoad {
                 SaveLoadQuestion::Delete => MenuAction::DoDelete,
             }
         } else if self.section == SaveLoadSection::Slots {
+            // An empty slot cannot be selected on the load screen: there is
+            // no save to load, rename or delete — the guard fires immediately
+            // instead of after a question is answered Yes. Actions listed in
+            // alphabetical order.
+            if self.mode == SaveLoadMode::Load && !self.slots_filled[self.cursor as usize] {
+                self.guard("No such save to delete, load, or rename");
+                return MenuAction::NoOp;
+            }
             // Enter on a slot selects it; pressing Enter again on the already
             // selected slot deselects it (toggle). The highlight persists in
             // the actions column while selected; GameWithMenu refreshes the
@@ -243,7 +251,7 @@ impl SaveLoad {
             match self.cursor {
                 0 => match self.selected_slot {
                     None => {
-                        self.guard("select a slot first");
+                        self.guard("Select a slot first");
                         MenuAction::NoOp
                     }
                     Some(_) => {
@@ -257,11 +265,11 @@ impl SaveLoad {
                 },
                 1 => match self.selected_slot {
                     None => {
-                        self.guard("select a slot first");
+                        self.guard("Select a slot first");
                         MenuAction::NoOp
                     }
                     Some(slot) if !self.slots_filled[slot as usize] => {
-                        self.guard("nothing to rename");
+                        self.guard("No such save to rename");
                         MenuAction::NoOp
                     }
                     Some(_) => {
@@ -271,7 +279,15 @@ impl SaveLoad {
                 },
                 2 => match self.selected_slot {
                     None => {
-                        self.guard("select a slot first");
+                        self.guard("Select a slot first");
+                        MenuAction::NoOp
+                    }
+                    // On the save screen an empty slot is only good for
+                    // saving into: deleting nothing is guarded up front
+                    // (unreachable on the load screen, where empty slots
+                    // cannot be selected).
+                    Some(slot) if !self.slots_filled[slot as usize] => {
+                        self.guard("No such save to delete");
                         MenuAction::NoOp
                     }
                     Some(_) => {

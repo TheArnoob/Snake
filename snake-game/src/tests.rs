@@ -1580,13 +1580,12 @@ fn text_sizes() {
 
     // Save/load screen, with an open question and an open name prompt.
     gwm.enter_pressed(); // back to the main menu
-    gwm.down_pressed();
-    gwm.down_pressed();
-    gwm.enter_pressed(); // load screen
-    assert_eq!(gwm.menu().menu_type(), MenuType::SaveLoad);
-    gwm.enter_pressed(); // select slot 1
+    gwm.enter_pressed(); // start a new game
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // save screen (cursor on slot 1)
+    gwm.enter_pressed(); // select slot 1 (empty — allowed on the save screen)
     gwm.right_pressed();
-    gwm.enter_pressed(); // open the Load question
+    gwm.enter_pressed(); // open the Save question
     assert!(gwm.menu().save_load().unwrap().question().is_some());
     let sizes = drawn_sizes(&gwm);
     assert!(sizes.iter().all(|s| allowed.contains(s)));
@@ -1987,7 +1986,7 @@ fn deselect_slot() {
     gwm.right_pressed(); // actions column: cursor on "Save"
     gwm.enter_pressed();
     let sl = gwm.menu().save_load().unwrap();
-    assert_eq!(sl.message(), Some("select a slot first"));
+    assert_eq!(sl.message(), Some("Select a slot first"));
 
     // Selecting another slot still works.
     gwm.left_pressed(); // back to the slots column
@@ -2432,9 +2431,51 @@ fn rename_empty_slot_guarded() {
     gwm.down_pressed(); // cursor on Rename
     gwm.enter_pressed();
     let sl = gwm.menu().save_load().unwrap();
-    assert_eq!(sl.message(), Some("nothing to rename"));
+    assert_eq!(sl.message(), Some("No such save to rename"));
     assert_eq!(sl.question(), None);
     assert_eq!(gwm.name_prompt_buffer(), None);
+}
+
+#[test]
+fn load_empty_slot_not_selectable() {
+    // On the load screen an empty slot cannot even be selected: there is
+    // nothing to load, so the guard fires immediately instead of after the
+    // question is answered Yes.
+    let mut gwm = GameWithMenu::default();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.down_pressed(); // cursor onto Load game
+    gwm.down_pressed();
+    gwm.enter_pressed(); // open the load screen (cursor on slot 1)
+
+    gwm.enter_pressed(); // try to select the empty slot 1
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.selected_slot(), None);
+    assert_eq!(
+        sl.message(),
+        Some("No such save to delete, load, or rename")
+    );
+    assert_eq!(sl.question(), None);
+}
+
+#[test]
+fn delete_empty_slot_guarded() {
+    // On the save screen an empty slot is only good for saving into:
+    // Delete shows the guard and opens no question (rename is already
+    // guarded as "No such save to rename").
+    let mut gwm = GameWithMenu::default();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    gwm.enter_pressed(); // start a game
+    gwm.space_pressed(); // pause
+    gwm.enter_pressed(); // open the save screen (cursor on slot 1)
+
+    gwm.enter_pressed(); // select slot 1 (empty — allowed for saving)
+    gwm.right_pressed(); // actions column
+    gwm.down_pressed(); // cursor on Rename
+    gwm.down_pressed(); // cursor on Delete
+    gwm.enter_pressed();
+    let sl = gwm.menu().save_load().unwrap();
+    assert_eq!(sl.message(), Some("No such save to delete"));
+    assert_eq!(sl.question(), None);
 }
 
 #[test]
