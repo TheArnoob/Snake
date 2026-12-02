@@ -1,0 +1,65 @@
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      background: linear-gradient(90deg,
+          white 0%,
+          white 49%,
+          black 49%,
+          black 51%,
+          white 51%,
+          white 100%) repeat;
+      background-size: 20px 20px;
+      margin: 0;
+    }
+
+    canvas {
+      background-color: rgb(0, 0, 0);
+      display: block;
+    }
+
+    /* The running frontend draws a fullscreen canvas; keep the switcher on
+       top of it. */
+    #frontend-switch {
+      position: fixed;
+      top: 0;
+      right: 0;
+      background: rgba(0, 0, 0, 0.7);
+      color: rgb(230, 230, 230);
+      font: 14px sans-serif;
+      padding: 4px 10px;
+      z-index: 1;
+    }
+
+    #frontend-switch a {
+      color: rgb(120, 220, 120);
+    }
+  </style>
+  <title>Snake Game</title>
+  <!-- Bevy frontend (WebGL2 — works in every browser, Safari included).
+       The iced frontend needs WebGPU (Chrome/Edge/Firefox) and lives on
+       iced.html; trunk only allows one rust app per page. -->
+  
+<script type="module">
+import init, * as bindings from '/snake-bevy-4e6f1997b8edc79a.js';
+const wasm = await init({ module_or_path: '/snake-bevy-4e6f1997b8edc79a_bg.wasm' });
+
+
+window.wasmBindings = bindings;
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script>
+<link rel="modulepreload" href="/snake-bevy-4e6f1997b8edc79a.js" crossorigin="anonymous" integrity="sha384-nfu3ME1kF2J/cW7/+k7m6UBcfZ63G42PIMh2MnFw6B8/R3fkpDSQMmmSJ4iNF2zf"><link rel="preload" href="/snake-bevy-4e6f1997b8edc79a_bg.wasm" crossorigin="anonymous" integrity="sha384-zLi98nTQMYN7AbBs7zfZu2F8sZaPZy02+h5YviPiGbhYJtd/+xDm5AuNJhhz2Hea" as="fetch" type="application/wasm"></head>
+
+<body>
+  <div id="frontend-switch">
+    Frontend: bevy (WebGL2) —
+    <a href="iced.html">switch to iced (WebGPU)</a>
+  </div>
+</body>
+
+</html>

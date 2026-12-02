@@ -5039,9 +5039,12 @@ dependencies = [
 name = "snake"
 version = "1.0.0"
 dependencies = [
+ "console_error_panic_hook",
  "iced",
  "snake-game",
+ "tracing-log",
  "tracing-subscriber",
+ "tracing-wasm",
  "web-time",
 ]
 

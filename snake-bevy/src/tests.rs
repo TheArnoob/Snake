@@ -401,6 +401,41 @@ fn multi_char_prompt() {
     assert_eq!(gwm.0.slot_names()[0].as_deref(), Some("ab"));
 }
 
+/// A repeat (OS auto-repeat) of a gameplay key must be swallowed: after
+/// pausing with Space, repeat=true Space events must not resume the game.
+#[test]
+fn gameplay_repeat_suppressed() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_message::<AppExit>();
+    app.add_message::<KeyboardInput>();
+    app.init_resource::<GameWithMenuResource>();
+    app.init_resource::<QuitMessage>();
+    app.add_systems(Update, snake_keys);
+
+    press_key(&mut app, KeyCode::Enter); // start a game
+
+    let press_repeat = |app: &mut App, key_code: KeyCode, repeat: bool| {
+        app.world_mut()
+            .resource_mut::<Messages<KeyboardInput>>()
+            .write(KeyboardInput {
+                key_code,
+                logical_key: Key::Space,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat,
+                window: Entity::PLACEHOLDER,
+            });
+        app.update();
+    };
+
+    press_repeat(&mut app, KeyCode::Space, false); // pause
+    press_repeat(&mut app, KeyCode::Space, true); // auto-repeat
+    press_repeat(&mut app, KeyCode::Space, true); // more auto-repeat
+    let gwm = app.world().resource::<GameWithMenuResource>();
+    assert!(gwm.0.game().is_paused(), "a repeat Space resumed the game");
+}
+
 /// Held Backspace auto-repeats in the name prompt (text editing), while
 /// gameplay keys stay suppressed — a repeat event deletes a second char.
 #[test]

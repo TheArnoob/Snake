@@ -12,19 +12,43 @@
           white 51%,
           white 100%) repeat;
       background-size: 20px 20px;
+      margin: 0;
     }
 
     canvas {
       background-color: rgb(0, 0, 0);
+      display: block;
+    }
+
+    /* The running frontend draws a fullscreen canvas; keep the switcher on
+       top of it. */
+    #frontend-switch {
+      position: fixed;
+      top: 0;
+      right: 0;
+      background: rgba(0, 0, 0, 0.7);
+      color: rgb(230, 230, 230);
+      font: 14px sans-serif;
+      padding: 4px 10px;
+      z-index: 1;
+    }
+
+    #frontend-switch a {
+      color: rgb(120, 220, 120);
     }
   </style>
   <title>Snake Game</title>
-  <!-- Bevy frontend (WebGL2 — works in Safari). The iced frontend needs WebGPU
-       (Chrome/Edge/Firefox); to serve it instead, replace this with:
-       <link data-trunk rel="rust" href="./Cargo.toml"> -->
-  <link data-trunk rel="rust" href="./snake-bevy/Cargo.toml">
+  <!-- Bevy frontend (WebGL2 — works in every browser, Safari included).
+       The iced frontend needs WebGPU (Chrome/Edge/Firefox) and lives on
+       iced.html; trunk only allows one rust app per page. -->
+  <link data-trunk rel="rust" data-wasm-opt="0" href="./snake-bevy/Cargo.toml">
 </head>
 
-<body></body>
+<body>
+  <div id="frontend-switch">
+    Frontend: bevy (WebGL2) —
+    <a href="iced.html">switch to iced (WebGPU)</a>
+  </div>
+</body>
 
 </html>

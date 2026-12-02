@@ -19,10 +19,16 @@ mod tests;
 pub fn main() -> iced::Result {
     // On wasm32, std::time::SystemTime::now() panics (unsupported on the
     // platform), so log without timestamps there; natively we keep them.
+    #[cfg(target_family = "wasm")]
+    {
+        // Panics surface in the console (otherwise they abort silently) and
+        // tracing (ours + wgpu's via the log bridge) goes to the console.
+        console_error_panic_hook::set_once();
+        tracing_log::LogTracer::init();
+        tracing_wasm::set_as_global_default();
+    }
     #[cfg(not(target_family = "wasm"))]
     tracing_subscriber::fmt().init();
-    #[cfg(target_family = "wasm")]
-    tracing_subscriber::fmt().without_time().init();
     // Load the same font the bevy frontend uses. iced only ships an icon
     // font plus Fira Sans *Regular* on wasm, and text is requested in Bold:
     // without an exact weight match cosmic-text falls back to the icon font,

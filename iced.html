@@ -1,0 +1,106 @@
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      background: linear-gradient(90deg,
+          white 0%,
+          white 49%,
+          black 49%,
+          black 51%,
+          white 51%,
+          white 100%) repeat;
+      background-size: 20px 20px;
+      margin: 0;
+    }
+
+    canvas {
+      background-color: rgb(0, 0, 0);
+      display: block;
+    }
+
+    /* The running frontend draws a fullscreen canvas; keep the switcher on
+       top of it. */
+    #frontend-switch {
+      position: fixed;
+      top: 0;
+      right: 0;
+      background: rgba(0, 0, 0, 0.7);
+      color: rgb(230, 230, 230);
+      font: 14px sans-serif;
+      padding: 4px 10px;
+      z-index: 1;
+    }
+
+    #frontend-switch a {
+      color: rgb(120, 220, 120);
+    }
+
+    /* Shown when the browser has no WebGPU (iced cannot run there). */
+    #no-webgpu {
+      position: fixed;
+      top: 40px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      color: rgb(255, 80, 80);
+      font: 16px sans-serif;
+      display: none;
+    }
+  </style>
+  <title>Snake Game</title>
+  <!-- Iced frontend (needs WebGPU — Chrome/Edge/Firefox). The bevy
+       frontend works in every browser (WebGL2) and lives on index.html;
+       trunk only allows one rust app per page. -->
+  <link data-trunk rel="rust" data-wasm-opt="0" href="./Cargo.toml">
+</head>
+
+<body>
+  <div id="frontend-switch">
+    Frontend: iced (WebGPU) —
+    <a href="index.html">switch to bevy (WebGL2)</a>
+  </div>
+  <div id="no-webgpu">
+    This browser has no WebGPU, so the iced frontend cannot start —
+    use the bevy frontend instead.
+  </div>
+  <script>
+    // iced renders through WebGPU. navigator.gpu existing is not enough:
+    // Brave's fingerprinting protection can expose it while still failing
+    // the adapter request (iced then panics silently -> black canvas), so
+    // probe for a real adapter and report boot failures on the page.
+    const warn = (msg) => {
+      const box = document.getElementById("no-webgpu");
+      box.textContent = msg;
+      box.style.display = "block";
+    };
+    // A Rust panic/failed boot kills the startup promise without any
+    // console error — mirror it onto the page.
+    window.addEventListener("unhandledrejection", (e) =>
+      warn("The game failed to start: " + e.reason)
+    );
+    window.addEventListener("error", (e) =>
+      warn("The game failed to start: " + e.message)
+    );
+    (async () => {
+      if (!navigator.gpu) {
+        return warn(
+          "This browser has no WebGPU, so the iced frontend cannot start — use the bevy frontend instead."
+        );
+      }
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) {
+          warn(
+            "WebGPU is present but no adapter is available (Brave Shields / fingerprinting protection can block it — lower Shields for this site, or use the bevy frontend)."
+          );
+        }
+      } catch (e) {
+        warn("WebGPU adapter request failed: " + e);
+      }
+    })();
+  </script>
+</body>
+
+</html>

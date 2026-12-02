@@ -2084,6 +2084,56 @@ fn load_from_menu() {
 }
 
 #[test]
+fn json_edge_cases() {
+    // Hand-crafted JSON that does not match the schema is a Parse error
+    // (never a panic), and out-of-range values are caught by validate.
+    let gwm = armed_game();
+    let good = SavedGame::from_game(gwm.game(), "edge".to_string())
+        .to_json()
+        .unwrap();
+    let base = || serde_json::from_str::<serde_json::Value>(&good).unwrap();
+
+    // Missing field.
+    let mut v = base();
+    v.as_object_mut().unwrap().remove("snake");
+    assert!(matches!(
+        SavedGame::from_json(&v.to_string()),
+        Err(StorageError::Parse(_))
+    ));
+
+    // Wrong type (string where a number belongs).
+    let mut v = base();
+    v["width"] = "25".into();
+    assert!(matches!(
+        SavedGame::from_json(&v.to_string()),
+        Err(StorageError::Parse(_))
+    ));
+
+    // Negative snake coordinate (usize cannot hold it).
+    let mut v = base();
+    v["snake"] = serde_json::json!([[-1, 0]]);
+    assert!(matches!(
+        SavedGame::from_json(&v.to_string()),
+        Err(StorageError::Parse(_))
+    ));
+
+    // A timestep that overflows u32.
+    let mut v = base();
+    v["timestep_ms"] = serde_json::json!(5_000_000_000u64);
+    assert!(matches!(
+        SavedGame::from_json(&v.to_string()),
+        Err(StorageError::Parse(_))
+    ));
+
+    // A huge but parseable board size parses, then fails validation (the
+    // board no longer matches the difficulty).
+    let mut v = base();
+    v["width"] = serde_json::json!(u64::MAX);
+    let saved = SavedGame::from_json(&v.to_string()).unwrap();
+    assert!(matches!(saved.validate(), Err(StorageError::Invalid(_))));
+}
+
+#[test]
 fn none_direction() {
     // A multi-cell snake with direction None (only possible in a
     // hand-edited save) would duplicate its head cell on the next step;

@@ -4,12 +4,32 @@ version = "1.0.0"
 edition = "2024"
 
 [dependencies]
-iced = { version = "0.13", features = ["debug", "canvas", "image", "tokio"] }
+# wgpu-only: the default tiny-skia fallback is useless on wasm (its
+# softbuffer surface panics with "canvas context already created" after a
+# failed wgpu attempt grabs the canvas first) and silently masked wgpu
+# boot errors there. Native already renders through wgpu (Metal).
+iced = { version = "0.13", default-features = false, features = [
+    "wgpu",
+    "debug",
+    "canvas",
+    "image",
+    "tokio",
+    "fira-sans",
+    "auto-detect-theme",
+] }
 tracing-subscriber = { version = "0.3", features = ["time"] }
 web-time = "1.1"
 
-
 snake-game = { path = "snake-game" }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# On wasm, `tracing_subscriber`'s stdout goes nowhere and a Rust panic
+# aborts silently — route both to the browser console so boot failures
+# (e.g. wgpu adapter problems) are diagnosable. `tracing-log` additionally
+# bridges wgpu's `log`-based messages into the same console output.
+tracing-wasm = "0.2"
+tracing-log = "0.2"
+console_error_panic_hook = "0.1"
 
 [workspace]
 resolver = "3"
