@@ -232,6 +232,56 @@ fn text_repeat_allowed() {
 }
 
 ////////////////////////////////////////////////////////////// Menu navigation
+/// Held letters are WASD menu aliases outside prompts: their auto-repeat
+/// must not machine-gun the main-menu cursor (the text-repeat exemption is
+/// prompt-scoped — mirrors the bevy `menu_letter_repeat_suppressed`).
+#[test]
+fn menu_letter_repeat_suppressed() {
+    let gui = SnakeGUI::for_tests();
+    // Hold 'w' (the ArrowUp alias): the first press legitimately steps the
+    // main-menu cursor; the auto-repeat that follows must be swallowed.
+    raw_press(&gui, &Key::Character("w".into()));
+    let after_press = gui
+        .game_with_menu
+        .lock()
+        .expect("Poisoned")
+        .menu()
+        .selected_option();
+    raw_press(&gui, &Key::Character("w".into()));
+    let after_repeat = gui
+        .game_with_menu
+        .lock()
+        .expect("Poisoned")
+        .menu()
+        .selected_option();
+    assert_eq!(
+        after_repeat, after_press,
+        "a repeat letter machine-gunned the menu"
+    );
+
+    // With a prompt open the same hold types every repeat: step the cursor
+    // back to New Game ('s' wraps from Load game), drive the real save flow,
+    // hold 'a' twice (both must land), confirm — the save is named "aa".
+    press_key(&gui, Key::Character("s".into()));
+    for key in [
+        Named::Enter,
+        Named::Space,
+        Named::Enter,
+        Named::Enter,
+        Named::ArrowRight,
+        Named::Enter,
+        Named::ArrowDown,
+        Named::Enter,
+    ] {
+        press_key(&gui, Key::Named(key));
+    }
+    raw_press(&gui, &Key::Character("a".into()));
+    raw_press(&gui, &Key::Character("a".into()));
+    press_key(&gui, Key::Named(Named::Enter));
+    let game = gui.game_with_menu.lock().expect("Poisoned");
+    assert_eq!(game.slot_names()[0].as_deref(), Some("aa"));
+}
+
 #[test]
 fn nav_highlight() {
     let gui = SnakeGUI::default();

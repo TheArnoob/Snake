@@ -105,7 +105,12 @@ fn snake_keys(
         // suppressed.
         let is_text =
             event.key_code == KeyCode::Backspace || matches!(event.logical_key, Key::Character(_));
-        if event.repeat && !is_text {
+        // Text repeats are only welcome while a name prompt is open: the
+        // same keys are WASD menu aliases outside prompts, and a held
+        // letter there would machine-gun the menu cursor (like iced's
+        // held-key guard does for all keys).
+        let prompt_open = game_with_menu.0.name_prompt_buffer().is_some();
+        if event.repeat && (!is_text || !prompt_open) {
             continue;
         }
         match event.key_code {

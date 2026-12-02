@@ -489,3 +489,70 @@ fn backspace_repeat_edits() {
     gwm.0.enter_pressed();
     assert_eq!(gwm.0.slot_names()[0].as_deref(), Some("b"));
 }
+
+/// WASD letters are menu-navigation aliases OUTSIDE prompts, so a held
+/// letter there must NOT machine-gun the menu cursor (the text-repeat
+/// exemption only applies while a name prompt is open — same behavior as
+/// the iced held-key guard). With a prompt open, repeats still type.
+#[test]
+fn menu_letter_repeat_suppressed() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_message::<KeyboardInput>();
+    app.insert_resource(GameWithMenuResource({
+        let mut gwm = GameWithMenu::default();
+        gwm.attach_storage(Box::new(MemoryStorage::default()));
+        gwm
+    }));
+    app.init_resource::<QuitMessage>();
+    app.add_systems(Update, snake_keys);
+
+    let queue = |app: &mut App, key_code: KeyCode, typed: &str, repeat: bool| {
+        app.world_mut()
+            .resource_mut::<Messages<KeyboardInput>>()
+            .write(KeyboardInput {
+                key_code,
+                logical_key: Key::Character(typed.into()),
+                state: ButtonState::Pressed,
+                text: None,
+                repeat,
+                window: Entity::PLACEHOLDER,
+            });
+        app.update();
+    };
+
+    // Main menu: a repeat 'w' (alias of ArrowUp) must not move the cursor.
+    let before = app
+        .world()
+        .resource::<GameWithMenuResource>()
+        .0
+        .menu()
+        .selected_option();
+    queue(&mut app, KeyCode::KeyW, "w", true);
+    let after = app
+        .world()
+        .resource::<GameWithMenuResource>()
+        .0
+        .menu()
+        .selected_option();
+    assert_eq!(after, before, "a repeat letter machine-gunned the menu");
+
+    // With a prompt open (driven by the real flow), repeats type — the
+    // whole point of the text exemption. Two repeat 'a's must land both.
+    {
+        let mut gwm = app.world_mut().resource_mut::<GameWithMenuResource>();
+        gwm.0.enter_pressed();
+        gwm.0.space_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.right_pressed();
+        gwm.0.enter_pressed();
+        gwm.0.down_pressed();
+        gwm.0.enter_pressed();
+    }
+    queue(&mut app, KeyCode::KeyA, "a", true);
+    queue(&mut app, KeyCode::KeyA, "a", true);
+    queue(&mut app, KeyCode::Enter, "", false);
+    let gwm = app.world().resource::<GameWithMenuResource>();
+    assert_eq!(gwm.0.slot_names()[0].as_deref(), Some("aa"));
+}

@@ -55,8 +55,8 @@
        trunk only allows one rust app per page. -->
   
 <script type="module">
-import init, * as bindings from '/snake-26fc40a0eeda00e0.js';
-const wasm = await init({ module_or_path: '/snake-26fc40a0eeda00e0_bg.wasm' });
+import init, * as bindings from '/snake-3dce6a1d1ea76207.js';
+const wasm = await init({ module_or_path: '/snake-3dce6a1d1ea76207_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -65,7 +65,7 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-<link rel="modulepreload" href="/snake-26fc40a0eeda00e0.js" crossorigin="anonymous" integrity="sha384-jZIeH6LoRw0CeHfyV//Y3UJHpjNj6ohzY4iA0sjXaCepZgu6aAY6mmDLux2i4V6B"><link rel="preload" href="/snake-26fc40a0eeda00e0_bg.wasm" crossorigin="anonymous" integrity="sha384-rzsHuF9HD621CixLtVUNAdAcReMZksIqgeUSV2TbtpjEVIbzNGwBmmmF/t+Sfi13" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/snake-3dce6a1d1ea76207.js" crossorigin="anonymous" integrity="sha384-jZIeH6LoRw0CeHfyV//Y3UJHpjNj6ohzY4iA0sjXaCepZgu6aAY6mmDLux2i4V6B"><link rel="preload" href="/snake-3dce6a1d1ea76207_bg.wasm" crossorigin="anonymous" integrity="sha384-X+Y26ohjAorm/y1G61NzEBFDpuB58unmAcxGwsgByZ7ZF4ilzV7FYQI/zDnlr6rs" as="fetch" type="application/wasm"></head>
 
 <body>
   <div id="frontend-switch">

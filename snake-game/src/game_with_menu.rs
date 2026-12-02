@@ -11,14 +11,14 @@ use crate::{
 
 /// Standard text size shared by every screen (options, labels, score,
 /// questions, messages).
-pub const TEXT_BASE: u8 = 25;
+pub const TEXT_BASE: u8 = 35;
 /// Small text size (hints and the game-over/win lines).
-pub const TEXT_SMALL: u8 = 15;
+pub const TEXT_SMALL: u8 = 25;
 /// Main-menu and pause-screen option text size (larger than the dense
 /// save/load screen's base).
-pub const TEXT_MENU: u8 = 35;
+pub const TEXT_MENU: u8 = 50;
 /// Screen-title text size (double the base).
-pub const TEXT_TITLE: u8 = 50;
+pub const TEXT_TITLE: u8 = 65;
 /// Extra vertical space between consecutive lines, added to a text size.
 const TEXT_GAP_EXTRA: usize = 10;
 
@@ -35,6 +35,10 @@ enum Confirm {
 const SELECTED_COLOR: (u8, u8, u8) = (255, 255, 0);
 /// Color of unselected entries.
 const UNSELECTED_COLOR: (u8, u8, u8) = (255, 255, 255);
+
+/// Game-over / win banners: blue stands out against the board (the food
+/// is red, the snake green/yellow) without reusing their meaning.
+const BANNER_COLOR: (u8, u8, u8) = (0, 0, 255);
 
 #[derive(Default)]
 pub struct GameWithMenu {
@@ -84,6 +88,12 @@ impl GameWithMenu {
     }
 
     /// The display names of the fixed slots (None = empty).
+    /// The current name-prompt buffer, if a prompt is open (public so the
+    /// bevy repeat guard can scope its text-repeat exemption to prompts).
+    pub fn name_prompt_buffer(&self) -> Option<&str> {
+        self.name_prompt.as_deref()
+    }
+
     pub fn slot_names(&self) -> &[Option<String>] {
         &self.slot_names
     }
@@ -1066,39 +1076,35 @@ impl GameWithMenu {
                 );
 
                 if self.game.is_over() {
-                    // Two lines at a small size so the message fits on screen.
+                    // A big banner (the board would otherwise overshadow the
+                    // end-of-game message) with the instructions below; the
+                    // score is already in the HUD.
                     frame.draw_text(
-                        "Game Over. Press space to start a new game",
-                        (255, 0, 0),
+                        "Game Over",
+                        BANNER_COLOR,
                         frame.width() / 2,
-                        (frame.height() / 2).saturating_sub(small_gap / 2),
-                        TEXT_SMALL as f32,
+                        (frame.height() / 2).saturating_sub(small_gap),
+                        TEXT_TITLE as f32,
                     );
                     frame.draw_text(
-                        &format!(
-                            "and enter to return to the menu. Your score: {}",
-                            self.game.score()
-                        ),
-                        (255, 0, 0),
+                        "Press space to start a new game, enter to return to the menu",
+                        BANNER_COLOR,
                         frame.width() / 2,
                         frame.height() / 2 + small_gap / 2,
                         TEXT_SMALL as f32,
                     );
                 } else if self.game.is_won() {
-                    // Two lines at a small size so the message fits on screen.
+                    // Same layout as the game-over banner, in green.
                     frame.draw_text(
-                        "You win! Press space to start a new game",
-                        (0, 255, 0),
+                        "You win!",
+                        BANNER_COLOR,
                         frame.width() / 2,
-                        (frame.height() / 2).saturating_sub(small_gap / 2),
-                        TEXT_SMALL as f32,
+                        (frame.height() / 2).saturating_sub(small_gap),
+                        TEXT_TITLE as f32,
                     );
                     frame.draw_text(
-                        &format!(
-                            "and enter to return to the menu. Your score: {}",
-                            self.game.score()
-                        ),
-                        (0, 255, 0),
+                        "Press space to start a new game, enter to return to the menu",
+                        BANNER_COLOR,
                         frame.width() / 2,
                         frame.height() / 2 + small_gap / 2,
                         TEXT_SMALL as f32,
@@ -1411,11 +1417,6 @@ impl GameWithMenu {
     /// Whether the quit question is open.
     pub fn confirm_open(&self) -> bool {
         self.confirm.is_some()
-    }
-
-    /// The current name-prompt buffer, if a prompt is open.
-    pub fn name_prompt_buffer(&self) -> Option<&str> {
-        self.name_prompt.as_deref()
     }
 
     /// Raw bytes stored under `name` in the attached backend (test seam).

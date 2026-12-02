@@ -1426,10 +1426,14 @@ fn over_msg_fits() {
     };
     game_with_menu.draw(&mut frame);
 
-    // The message is split into two lines, both at size 10 and inside the frame.
-    for prefix in [
-        "Game Over. Press space to start a new game",
-        "and enter to return to the menu. Your score:",
+    // The banner is a big title line plus a small instruction line, both
+    // inside the frame (the board would overshadow a small message).
+    for (prefix, size) in [
+        ("Game Over", f32::from(TEXT_TITLE)),
+        (
+            "Press space to start a new game, enter to return to the menu",
+            f32::from(TEXT_SMALL),
+        ),
     ] {
         let line = frame
             .texts
@@ -1437,9 +1441,8 @@ fn over_msg_fits() {
             .find(|(text, _, _, _)| text.starts_with(prefix))
             .unwrap_or_else(|| panic!("line {:?} was not drawn", prefix));
         assert_eq!(
-            line.3,
-            f32::from(TEXT_SMALL),
-            "line {:?} is not the small size",
+            line.3, size,
+            "line {:?} is not at the expected size",
             line.0
         );
         assert!(
@@ -1775,6 +1778,108 @@ fn save_from_pause() {
     assert_eq!(gwm.slot_names()[0].as_deref(), Some("abc"));
     assert!(gwm.stored_bytes("slot1").is_some());
     assert!(gwm.stored_bytes("abc").is_none());
+}
+
+/// A stray arrow press while a name prompt is open moves the save/load
+/// cursor but must not redirect the pending save/rename: the target slot
+/// is locked when naming starts (`return_to_selected_slot`) and read from
+/// that lock at confirm time, not from the roaming cursor.
+#[test]
+fn stray_arrows_dont_redirect_naming() {
+    let mut gwm = GameWithMenu::default();
+    gwm.attach_storage(Box::new(MemoryStorage::default()));
+    // Real flow into the save-name prompt for slot 1.
+    gwm.enter_pressed();
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    gwm.enter_pressed();
+    gwm.right_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed();
+
+    // One stray arrow press while naming: the cursor wanders off the slot,
+    // the pending save must not follow it.
+    gwm.down_pressed();
+    for c in "ab".chars() {
+        gwm.input_char(c);
+    }
+    gwm.enter_pressed();
+
+    // The save still landed in slot 1, not wherever the cursor strayed.
+    assert_eq!(gwm.slot_names()[0].as_deref(), Some("ab"));
+    assert_eq!(gwm.slot_names()[1], None);
+    assert!(gwm.stored_bytes("slot1").is_some());
+}
+
+/// Memory storage whose saves fail while the shared flag is set — drives
+/// the storage-error path of the save-name prompt (message + retry).
+struct FlakyStorage {
+    inner: save::MemoryStorage,
+    fail_save: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl save::Storage for FlakyStorage {
+    fn save(&mut self, name: &str, data: &[u8]) -> Result<(), save::StorageError> {
+        if self.fail_save.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(save::StorageError::Io(std::io::Error::other("disk full")));
+        }
+        self.inner.save(name, data)
+    }
+
+    fn load(&mut self, name: &str) -> Result<Vec<u8>, save::StorageError> {
+        self.inner.load(name)
+    }
+
+    fn delete(&mut self, name: &str) -> Result<(), save::StorageError> {
+        self.inner.delete(name)
+    }
+}
+
+/// A storage failure while saving must surface as a message, keep the
+/// prompt (and its pending action) open, and let the very next Enter land
+/// the save once storage recovers — no retyping required.
+#[test]
+fn storage_error_keeps_prompt_for_retry() {
+    let fail_save = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut gwm = GameWithMenu::default();
+    gwm.attach_storage(Box::new(FlakyStorage {
+        inner: save::MemoryStorage::default(),
+        fail_save: fail_save.clone(),
+    }));
+    // Real flow into the save-name prompt (same as save_from_pause).
+    gwm.enter_pressed();
+    gwm.space_pressed();
+    gwm.enter_pressed();
+    gwm.enter_pressed();
+    gwm.right_pressed();
+    gwm.enter_pressed();
+    gwm.down_pressed();
+    gwm.enter_pressed();
+    for c in "abc".chars() {
+        gwm.input_char(c);
+    }
+
+    // Storage fails: the error becomes the message, the prompt stays open
+    // with the typed name, and the pending action survives for the retry.
+    gwm.enter_pressed();
+    assert_eq!(
+        gwm.menu().save_load().unwrap().message(),
+        Some("I/O error: disk full")
+    );
+    assert_eq!(gwm.name_prompt_buffer(), Some("abc"));
+
+    // Storage recovers; the next Enter retries the same save — no retyping.
+    fail_save.store(false, std::sync::atomic::Ordering::Relaxed);
+    gwm.enter_pressed();
+    assert_eq!(
+        gwm.menu().save_load().unwrap().message(),
+        None,
+        "the retry cleared the error"
+    );
+    assert_eq!(gwm.name_prompt_buffer(), None, "the prompt closed");
+    assert_eq!(gwm.slot_names()[0].as_deref(), Some("abc"));
+    assert!(gwm.stored_bytes("slot1").is_some());
 }
 
 /// From an open save screen with the target slot under the cursor (no prompt

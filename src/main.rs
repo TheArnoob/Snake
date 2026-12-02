@@ -315,10 +315,17 @@ impl<T: Default> iced::widget::canvas::Program<T> for SnakeGUI {
                 // OS auto-repeat: only text editing benefits from
                 // repeats (holding Backspace deletes steadily, held
                 // letters type steadily) — a press of an already-held
-                // gameplay key is a repeat and is swallowed.
+                // gameplay key is a repeat and is swallowed. The text
+                // exemption only holds while a name prompt is open: the
+                // same keys are WASD menu aliases outside prompts, and a
+                // held letter there would machine-gun the menu cursor.
                 let is_text = matches!(key, Key::Character(_) | Key::Named(Named::Backspace));
                 if self.held_keys.borrow().contains(key) {
-                    if !is_text {
+                    let prompt_open = {
+                        let game = self.game_with_menu.lock().expect("Poisoned");
+                        game.name_prompt_buffer().is_some()
+                    };
+                    if !is_text || !prompt_open {
                         return Some(Action::capture());
                     }
                 } else {

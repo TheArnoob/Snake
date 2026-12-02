@@ -43,8 +43,8 @@
        iced.html; trunk only allows one rust app per page. -->
   
 <script type="module">
-import init, * as bindings from '/snake-bevy-cf77fa0795f0fada.js';
-const wasm = await init({ module_or_path: '/snake-bevy-cf77fa0795f0fada_bg.wasm' });
+import init, * as bindings from '/snake-bevy-2f906a9ffcf6d9df.js';
+const wasm = await init({ module_or_path: '/snake-bevy-2f906a9ffcf6d9df_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -53,7 +53,7 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-<link rel="modulepreload" href="/snake-bevy-cf77fa0795f0fada.js" crossorigin="anonymous" integrity="sha384-DloseuOOH8GSU3BIv4ukBQPlNZN3Dnavyll01auy/U7Fh4r4iNo5LyNApFuco0JK"><link rel="preload" href="/snake-bevy-cf77fa0795f0fada_bg.wasm" crossorigin="anonymous" integrity="sha384-Y2zz/D48kk5kdTPt96wvHiJrJXNPvdVGpUi6dEM5Ed0A/V3D1yyCv25gvDmvdnla" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/snake-bevy-2f906a9ffcf6d9df.js" crossorigin="anonymous" integrity="sha384-DloseuOOH8GSU3BIv4ukBQPlNZN3Dnavyll01auy/U7Fh4r4iNo5LyNApFuco0JK"><link rel="preload" href="/snake-bevy-2f906a9ffcf6d9df_bg.wasm" crossorigin="anonymous" integrity="sha384-ObdGwKXX5MCtkLouHXA6tFn9Acyn2PN1UIIwYTii9DMhnFQnjWdjSCNJ4BlxPURL" as="fetch" type="application/wasm"></head>
 
 <body>
   <div id="frontend-switch">
